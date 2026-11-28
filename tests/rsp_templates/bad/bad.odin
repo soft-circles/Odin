@@ -42,6 +42,7 @@ profile :: asm() {
 	j     .end // ERROR: 'j' jumps out of the template, which an @(rsp) template cannot
 	jr    %t0 // ERROR: 'jr' jumps out of the template
 	jalr  %t1, %t0 // ERROR: 'jalr' jumps out of the template
+	jalr  %t9 // ERROR: 'jalr' jumps out of the template
 	bltzal %t0, .end // ERROR: 'bltzal' writes %ra, which holds the rspq return address
 	bgezal %t0, .end // ERROR: 'bgezal' writes %ra
 	break // ERROR: 'break' halts the RSP, which only rspq does
@@ -120,7 +121,8 @@ elements :: asm() {
 	mtc2  %t0, %v01.q0 // ERROR: '.q0' on %v01 is not an mtc2/mfc2 element accessor
 	mfc2  %t0, %v01.b16 // ERROR: '.b16' on %v01 is not an mtc2/mfc2 element accessor
 	lpv   %v01.b1, [%s1] // ERROR: '.b1' on %v01 is not a packed load/store element accessor
-	suv   %v01.e8, [%s1] // ERROR: '.e8' on %v01 is not a packed load/store element accessor
+	suv   %v01.e16, [%s1] // ERROR: '.e16' on %v01 is not a packed load/store element accessor
+	lpv   %v01.r1, [%s1] // ERROR: '.r1' on %v01 is not a packed load/store element accessor
 	ltv   %v08.b2, [%s1] // ERROR: '.b2' on %v08 is not a transposed load/store element accessor
 	stv   %v16.h0, [%s1] // ERROR: '.h0' on %v16 is not a transposed load/store element accessor
 	lbv   %v01.q1, [%s1] // ERROR: '.q1' on %v01 is not a load/store element accessor
@@ -130,6 +132,12 @@ elements :: asm() {
 	vrcpl %v01.e7, %v02.b0 // ERROR: '.b0' on %v02 is not a source lane
 	vmov  %v01.e8, %v02.e0 // ERROR: '.e8' on %v01 is not a destination lane
 	vmov  %v01.e0, %v02.q1 // ERROR: '.q1' on %v02 is not a source lane
+	vmov  %v01.r8, %v02.e0 // ERROR: '.r8' on %v01 is not a destination lane
+	vmov  %v01.e0, %v02.r8 // ERROR: '.r8' on %v02 is not a source lane
+	vrcp  %v01.r00, %v02.e0 // ERROR: '.r00' on %v01 is not a destination lane
+	vmudn %v01, %v02, %v03.r0 // ERROR: '.r0' on %v03 is not a VU element accessor
+	lqv   %v01.r0, [%s1] // ERROR: '.r0' on %v01 is not a load/store element accessor
+	mtc2  %t0, %v01.r1 // ERROR: '.r1' on %v01 is not an mtc2/mfc2 element accessor
 	vsar  %v01.e0, %acc_hi // ERROR: '.e0' on %v01 takes no element accessor
 	vsar  %v01, %acc_md.e0 // ERROR: '.e0' on %acc_md takes no element accessor
 	cfc2  %t0, %vco.e0 // ERROR: '.e0' on %vco takes no element accessor
@@ -137,10 +145,13 @@ elements :: asm() {
 	ctc2  %t0.b0, %vcc // ERROR: Register flags can only be called on %flags
 	mtc2  %t0, %v01.e7
 	lpv   %v01.e7, [%s1]
+	luv   %v01.e15, [%s1]
 	ltv   %v24.e7, [%s1]
 	vrcp  %v01.e7, %v02.e7
 	vmov  %v01.e0, %v02.e7
 	vmov  %v01.e5, %v02.e7
+	vmov  %v01.r0, %v02.r0
+	vrsq  %v01.r7, %v02.r7
 	vsar  %v01, %acc_lo
 }
 
@@ -561,7 +572,9 @@ whole :: asm() -> ! {
 	mfc0  %t0, 16 // ERROR: 'mfc0' operand-1
 	mtc0  %t0, %t1 // ERROR: 'mtc0' operands
 	break 1024 // ERROR: 'break' operand-0
-	jalr  %t1, %t0 // ERROR: 'jalr' jumps out of the template
+	jalr  %t1, %t0 // ERROR: The asm instruction 'jalr' expects 1 operands, got 2
+	jalr  %t9
+	nop
 	j     .top
 	nop
 }

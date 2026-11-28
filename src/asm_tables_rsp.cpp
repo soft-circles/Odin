@@ -17,6 +17,7 @@
 //
 //     j jr jalr        jumps: a body branches only to its own labels, and calls
 //                      only another @(rsp) template, with jal (pkg.routine)
+//                      (jalr also writes %ra)
 //     bltzal bgezal    they write %ra, which holds the rspq return address
 //                      (whole Microcode's bal, bgezal %zero, calls its own
 //                      routines PC-relatively)
@@ -27,8 +28,8 @@
 //                      nothing (ares), and rsp.inc has no lwv. swv is real.
 //
 // Whole Microcode, @(rsp, rsp_origin = A), is rspq itself (N64_MAINTAINERS.md,
-// "Whole Microcode"): for it the table also has j, jr, bltzal, bgezal, mfc0, mtc0
-// and break, %sp,
+// "Whole Microcode"): for it the table also has j, jr, jalr (GNU as's one-operand
+// `jalr rs`, which links through ra), bltzal, bgezal, mfc0, mtc0 and break, %sp,
 // jumps, calls and addiu to its labels, and writes to gp and ra
 // (Asm_rsp::whole_microcode).
 //
@@ -46,6 +47,11 @@
 //     destination lane goes in the vs field as 8-15, 8|lane, as rsp.inc and
 //     GNU as write it (the RSP reads only its low three bits), the source lane
 //     in the element field as 8-15.
+//     .r0-.r7 instead write field N verbatim, as GNU as's four-operand `vmov
+//     vd, de, vt, element` may: on vd, vs = N, the same lane as .eN with bit
+//     3 clear; on vt, element field N, which is not lane N (ares: vmov reads
+//     lane de of vt's VU element pattern N, so .r0 reads vt's lane de; vrcp,
+//     vrsq and their L/H forms read lane N).
 //   * vsar reads one slice of the accumulator into vd: `vsar %v01, %acc_hi`
 //     (or %acc_md, %acc_lo), rsp.inc's `vsar vd, COP2_ACC_HI`. The slice is
 //     the element field (8, 9, 10); vs and vt are unused and 0.
@@ -57,7 +63,8 @@
 //     or .b0-.b15 (byte N), or none for byte 0, into bits 10-7.
 //   * A vector load/store names its element as rsp.inc does for that
 //     instruction: .e0-.e7 (byte 2N) or .b0-.b15 (byte N) for most; lpv, luv,
-//     spv and suv take a lane, .e0-.e7, encoded as N; ltv and stv take a lane,
+//     spv and suv take .e0-.e15, the element field N (rsp.inc's lane accessors
+//     stop at .e7; GNU as's `luv vt, N, offset, base` writes 8-15); ltv and stv take a lane,
 //     .e0-.e7, encoded as byte 2N, and their vt is the first of a group of 8
 //     registers, so it is %v00, %v08, %v16 or %v24 (the RSP uses vt & ~7). No
 //     accessor is element 0. Each takes a BYTE
@@ -88,7 +95,7 @@
 	/* a call to another @(rsp) template (check_asm_rsp.cpp), or to a label of whole Microcode */ \
 	X(JAL, "jal") \
 	/* whole Microcode only (Asm_rsp::whole_microcode) */ \
-	X(J, "j") X(JR, "jr") X(BLTZAL, "bltzal") X(BGEZAL, "bgezal") \
+	X(J, "j") X(JR, "jr") X(JALR, "jalr") X(BLTZAL, "bltzal") X(BGEZAL, "bgezal") \
 	/* scalar loads / stores, nop */ \
 	X(LB, "lb") X(LH, "lh") X(LW, "lw") X(LBU, "lbu") X(LHU, "lhu") X(SB, "sb") \
 	X(SH, "sh") X(SW, "sw") X(NOP, "nop") \
@@ -177,11 +184,11 @@ struct Asm_rsp {
 		OP_VR,          // a vector register without an element: VU vd/vs
 		OP_VR_ELEM,     // a vector register with an optional VU element accessor: VU vt
 		OP_VR_LS,       // L/S vt, optional byte element: .e0-.e7 (2N) or .b0-.b15 (N)
-		OP_VR_LS_LANE,  // lpv/luv/spv/suv vt, optional lane element: .e0-.e7 (N)
+		OP_VR_LS_LANE,  // lpv/luv/spv/suv vt, optional element: .e0-.e15 (N)
 		OP_VR_LS_EVEN,  // ltv/stv vt, optional lane element: .e0-.e7 (byte 2N)
 		OP_VR_BYTE,     // mtc2/mfc2 vs, optional byte element: .e0-.e7 (2N) or .b0-.b15 (N)
-		OP_VR_DE,       // single-lane vd, required destination lane: .e0-.e7 (8+N, in vs)
-		OP_VR_LANE,     // single-lane vt, required source lane: .e0-.e7 (8+N)
+		OP_VR_DE,       // single-lane vd, required destination lane: .e0-.e7 (8+N, in vs) or .r0-.r7 (N)
+		OP_VR_LANE,     // single-lane vt, required source lane: .e0-.e7 (8+N) or .r0-.r7 (N)
 		OP_VC,          // a COP2 control register (%vco, %vcc, %vce), only by name
 		OP_ACC,         // vsar's accumulator slice (%acc_hi, %acc_md, %acc_lo), only by name
 		OP_SIMM16,      // signed 16-bit
@@ -210,7 +217,7 @@ struct Asm_rsp {
 		ENC_BRANCH16,     // (target - (pc+4)) >> 2 in bits 15..0
 		ENC_TARGET26,     // target >> 2 in bits 25..0
 		ENC_VD,           // bits 10..6
-		ENC_VD_DE,        // vd in bits 10..6, its destination lane in bits 15..11 (vs)
+		ENC_VD_DE,        // vd in bits 10..6, its destination lane field in bits 15..11 (vs)
 		ENC_VS,           // bits 15..11
 		ENC_VS_ELEM,      // vs in bits 15..11, byte element in bits 10..7 (mtc2/mfc2)
 		ENC_VT,           // vt in bits 20..16, VU element in bits 24..21
@@ -432,12 +439,13 @@ struct Asm_rsp {
 	u16 VRLEN;
 
 	// Set while a whole-Microcode template (@(rsp, rsp_origin = A)) is checked, under
-	// rsp_template_body_mutex: it admits j, jr, bltzal, bgezal, mfc0, mtc0 and break, and writes to gp
-	// and ra.
+	// rsp_template_body_mutex: it admits j, jr, jalr, bltzal, bgezal, mfc0, mtc0 and break, and writes
+	// to gp and ra.
 	bool whole_microcode;
 
 	static bool is_whole_microcode_mnemonic(Mnemonic m) {
-		return m == M_J || m == M_JR || m == M_BLTZAL || m == M_BGEZAL || m == M_MFC0 || m == M_MTC0 || m == M_BREAK;
+		return m == M_J || m == M_JR || m == M_JALR || m == M_BLTZAL || m == M_BGEZAL || m == M_MFC0 || m == M_MTC0 ||
+		       m == M_BREAK;
 	}
 
 	bool init(i64 word_size);
@@ -800,7 +808,7 @@ struct Asm_rsp {
 			return "jumps out of the template, which an @(rsp) template cannot: a Microcode body branches only "
 			       "to its own labels (beq, bne, blez, bgtz, bltz, bgez) and ends by falling through to the "
 			       "generated epilogue, and calls another @(rsp) template with jal (pkg.routine); whole Microcode, "
-			       "@(rsp, rsp_origin = A), may use j and jr";
+			       "@(rsp, rsp_origin = A), may use j, jr and jalr";
 		}
 		if (name == "bltzal" || name == "bgezal") {
 			return "writes %ra, which holds the rspq return address; an @(rsp) template branches with bltz or bgez, "
@@ -903,8 +911,9 @@ struct Asm_rsp {
 	}
 
 	// The element field an accessor encodes in a slot, or -1 when it does not fit
-	// (rsp.inc's accessor encoders). No accessor is element 0, except in the
-	// single-lane slots, which need one (register_missing_flag_reason).
+	// (rsp.inc's accessor encoders; .e8-.e15 and .r0-.r7 are GNU as's raw fields).
+	// No accessor is element 0, except in the single-lane slots, which need one
+	// (register_missing_flag_reason). In those, .eN is 8+N and .rN is N.
 	static i32 element_from_flag(OperandType slot, String const &flag) {
 		if (flag.len == 0) {
 			switch (slot) {
@@ -942,15 +951,16 @@ struct Asm_rsp {
 			if (kind == 'e' && n <= 7)  return cast(i32)(2*n);
 			if (kind == 'b' && n <= 15) return cast(i32)n;
 			return -1;
-		case OP_VR_LS_LANE:  // laneAccessorEncoder
-		case OP_VR_DE:       // the destination lane, 0-7; ENC_VD_DE writes it as 8|lane
-			if (kind == 'e' && n <= 7)  return cast(i32)n;
+		case OP_VR_LS_LANE:  // laneAccessorEncoder, and GNU as's element fields 8-15
+			if (kind == 'e' && n <= 15) return cast(i32)n;
 			return -1;
 		case OP_VR_LS_EVEN:  // laneAsByteAccessorEncoder
 			if (kind == 'e' && n <= 7)  return cast(i32)(2*n);
 			return -1;
-		case OP_VR_LANE:     // singleLaneAccessorEncoder
+		case OP_VR_DE:       // the vs field: 8|lane, as rsp.inc, or GNU as's raw 0-7
+		case OP_VR_LANE:     // singleLaneAccessorEncoder, or GNU as's raw element 0-7
 			if (kind == 'e' && n <= 7)  return cast(i32)(8 + n);
+			if (kind == 'r' && n <= 7)  return cast(i32)n;
 			return -1;
 		}
 		return -1;
@@ -967,15 +977,17 @@ struct Asm_rsp {
 		case OP_VR_LS:
 			return "is not a load/store element accessor; use .e0-.e7 (lanes) or .b0-.b15 (bytes)";
 		case OP_VR_LS_LANE:
-			return "is not a packed load/store element accessor; lpv, luv, spv and suv take a lane, .e0-.e7";
+			return "is not a packed load/store element accessor; lpv, luv, spv and suv take an element, .e0-.e15";
 		case OP_VR_LS_EVEN:
 			return "is not a transposed load/store element accessor; ltv and stv take a lane, .e0-.e7";
 		case OP_VR_BYTE:
 			return "is not an mtc2/mfc2 element accessor; use .e0-.e7 (lanes) or .b0-.b15 (bytes)";
 		case OP_VR_DE:
-			return "is not a destination lane; a single-lane instruction writes one lane, .e0-.e7";
+			return "is not a destination lane; a single-lane instruction writes one lane, .e0-.e7 (vs 8-15), or "
+			       ".r0-.r7 (vs 0-7)";
 		case OP_VR_LANE:
-			return "is not a source lane; a single-lane instruction reads one lane, .e0-.e7";
+			return "is not a source lane; a single-lane instruction reads one lane, .e0-.e7 (element 8-15), or "
+			       ".r0-.r7 (element 0-7)";
 		case OP_VR:
 			return "takes no element accessor: only a VU instruction's last operand selects elements";
 		}
@@ -1142,8 +1154,8 @@ struct Asm_rsp {
 			return (cast(u32)value & 0x1F) << 11;
 		case ENC_VD:          return (reg & 0x1F) << 6;
 		case ENC_VD_DE:
-			if (element > 7) *ok = false;
-			return ((reg & 0x1F) << 6) | (((8 | element) & 0x1F) << 11); // 8|lane, as rsp.inc
+			if (element > 15) *ok = false;
+			return ((reg & 0x1F) << 6) | ((element & 0xF) << 11);
 		case ENC_VS:          return (reg & 0x1F) << 11;
 		case ENC_VS_ELEM:
 			if (element > 15) *ok = false;
@@ -1215,7 +1227,7 @@ enum Asm_rsp::Shape : u8 {
 	SH_BR1_ADDR,   // rs, constant address (whole)       blez bgtz bltz bgez bltzal bgezal
 	SH_CALL,       // constant address                   jal; j (whole Microcode)
 	SH_JUMP,       // label (whole Microcode)            j jal
-	SH_JR,         // rs                                 jr
+	SH_JR,         // rs                                 jr; jalr (rd = ra)
 	SH_I_LO,       // rt, rs, label (whole Microcode)    addiu
 	SH_MXC0,       // rt, CP0 register number            mfc0 mtc0
 	SH_BREAK,      // code                               break
@@ -1304,6 +1316,7 @@ Asm_rsp::FormShape const Asm_rsp::form_shapes[SHAPE_COUNT] = {
 #define RSP_C_BRAL    RSP_CLB(0,      RSP_O0,        false, false, RSP_CTL|RSP_COND|RSP_CALL)
 #define RSP_C_JUMP    RSP_CLB(0,      0,             false, false, RSP_CTL)
 #define RSP_C_JR      RSP_CLB(0,      RSP_O0,        false, false, RSP_CTL)
+#define RSP_C_JALR    RSP_CLB(0,      RSP_O0,        false, false, RSP_CTL|RSP_CALL)
 #define RSP_C_R0      RSP_CLB(0,      RSP_O0,        false, false, 0)  // mtc0
 // The accumulator is not modelled (VU effects stay in the generator's check).
 #define RSP_C_VU      RSP_CLB(RSP_O0, RSP_O1|RSP_O2, false, false, 0)
@@ -1354,6 +1367,7 @@ Asm_rsp::FormRow const Asm_rsp::form_rows[] = {
 	R(J,      SH_JUMP,      0x08000000, 0xFC000000, RSP_SCALAR, RSP_C_JUMP),
 	R(J,      SH_CALL,      0x08000000, 0xFC000000, RSP_SCALAR, RSP_C_JUMP),
 	R(JR,     SH_JR,        0x00000008, 0xFC1FFFFF, RSP_SCALAR, RSP_C_JR),
+	R(JALR,   SH_JR,        0x0000F809, 0xFC1FFFFF, RSP_SCALAR, RSP_C_JALR),
 	R(BLTZAL, SH_BR1,       0x04100000, 0xFC1F0000, RSP_SCALAR, RSP_C_BRAL),
 	R(BLTZAL, SH_BR1_ADDR,  0x04100000, 0xFC1F0000, RSP_SCALAR, RSP_C_BRAL),
 	R(BGEZAL, SH_BR1,       0x04110000, 0xFC1F0000, RSP_SCALAR, RSP_C_BRAL),
@@ -1461,6 +1475,7 @@ isize const Asm_rsp::form_row_count = gb_count_of(Asm_rsp::form_rows);
 #undef RSP_C_BRAL
 #undef RSP_C_JUMP
 #undef RSP_C_JR
+#undef RSP_C_JALR
 #undef RSP_C_R0
 #undef RSP_C_VU
 #undef RSP_O0

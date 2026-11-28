@@ -189,6 +189,39 @@ run_rsp_pipeline_tests :: proc() {
 		}
 	}
 
+	// ---- 2c. rsph264's raw fields round-trip ----------------------------
+	//   vmov $v08, 0, $v00, 0 = 0x4A000233 (vs 0, element 0);
+	//   luv $v01, 15, 0, s0 = 0xCA013F80 (element 15); jalr ra, t9 = 0x0320F809.
+	{
+		clear(&relocs); clear(&errors)
+		for i in 0..<len(code) { code[i] = 0 }
+		insts := []rsp.Instruction{
+			rsp.inst_vmov(rsp.VR8, rsp.VR0, rsp.VR0, 0),
+			rsp.inst_v_vmem(.LUV, rsp.VR1, rsp.vmem(rsp.S0, 15, 0)),
+			rsp.inst_jalr(rsp.RA, rsp.T9),
+		}
+		byte_count, success := rsp.encode(insts, nil, code[:], &relocs, &errors)
+		ok     ("h264: encode", success)
+		eq_word("h264: VMOV",   load_be(code[:], 0), 0x4A000233)
+		eq_word("h264: LUV",    load_be(code[:], 4), 0xCA013F80)
+		eq_word("h264: JALR",   load_be(code[:], 8), 0x0320F809)
+
+		d_insts:  [dynamic]rsp.Instruction
+		d_info:   [dynamic]rsp.Instruction_Info
+		d_labels: [dynamic]rsp.Label_Definition
+		defer delete(d_insts)
+		defer delete(d_info)
+		defer delete(d_labels)
+		clear(&errors)
+		_, dsuccess := rsp.decode(code[:byte_count], nil, &d_insts, &d_info, &d_labels, &errors)
+		ok("h264: decode", dsuccess && len(d_insts) == 3)
+		text := rsp.aprint(d_insts[:], d_info[:], d_labels[:],
+						   nil, nil, nil, context.temp_allocator)
+		eq_str("h264: print",
+			   text,
+			   "    vmov $v08, 0, $v00, 0\n    luv $v01, 15, 0, s0\n    jalr ra, t9\n")
+	}
+
 	// ---- 3. Vector load: LQV $v04, 0, 256, t0 ----------------------------
 	//   bits: 0xC8002000 (LQV)
 	//   base=$t0=8 (bits 25-21 = 8 << 21 = 0x01000000), vt=4 (bits 20-16 = 4 << 16 = 0x40000),
