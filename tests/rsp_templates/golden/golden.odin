@@ -479,6 +479,13 @@ MPEG1_OPS_GNU :: [?]u32{
 	0x4a010003, 0x4bbe91c3, 0x4a00000b, 0x4a0007cb, 0x4b1d0802, 0x4a630302, 0x4abb0382, 0x4b3d080a,
 	0x4bfd080a, 0x4a0e064a,
 }
+// valid.h264_ops: GNU as's words for gnu/h264_ops.S, through libdragon's rsp.inc
+H264_OPS :: intrinsics.rsp_template_code(valid.h264_ops)
+H264_OPS_GNU :: [?]u32{
+	0x4a000233, 0x4b0d2133, 0x4b0c2933, 0x4b0b3133, 0x4b0a3933, 0x4ba270b3, 0x4a624073, 0x4ac410f4,
+	0xca013f80, 0xca023f00, 0xca033c00, 0xca003900, 0xca253481, 0xea46367f, 0xea673dbf, 0x0320f809,
+	0x00000000, 0x03e00008, 0x00000000,
+}
 CROSS_GNU :: [?]u32{
 	0x1022ffc0, 0x00000000, 0x1403ffc0, 0x00000000, 0x0481ffbc, 0x00000000, 0x18a0ffbc, 0x00000000,
 	0x1ce0ffb7, 0x00000000, 0x04c0ffb7, 0x00000000, 0x0d000403, 0x00000000, 0x0d000401, 0x00000000,
@@ -500,9 +507,9 @@ VU        :: intrinsics.rsp_template_code(vu_forms)
 VLS       :: intrinsics.rsp_template_code(vls_forms)
 
 // rexcode's RSP mnemonics no @(rsp) template may use, whole Microcode included
-// (asm_tables_rsp.cpp's mnemonic_unavailable_reason; bad.odin's `profile` checks each
-// one's error). LWV is one rexcode encodes but the RSP does not implement.
-REJECTED :: bit_set[rsp.Mnemonic]{.JALR, .LWV}
+// (asm_tables_rsp.cpp's mnemonic_unavailable_reason; bad.odin's `profile` checks its
+// error): LWV, which rexcode encodes but the RSP does not implement.
+REJECTED :: bit_set[rsp.Mnemonic]{.LWV}
 
 vr :: proc(n: int) -> rsp.Register {
 	return rsp.Register(rsp.REG_VR | u16(n))
@@ -671,6 +678,33 @@ vls :: proc(m: rsp.Mnemonic, t: int, base: rsp.Register, element: u8, units: i32
 	inst := rsp.inst_lqv(vr(t), rsp.vmem(base, element, units))
 	inst.mnemonic = m
 	return inst
+}
+
+// valid.h264_ops: rexcode's single-lane form takes the vs field as a register number
+// and the element field as it is, so de < 8 and element < 8 are its raw fields
+expected_h264 :: proc() -> (code: [dynamic]rsp.Instruction) {
+	append(&code,
+		rsp.inst_vmov(vr(8), vr(0), vr(0), 0),
+		rsp.inst_vmov(vr(4), vr(4), vr(13), 8),
+		rsp.inst_vmov(vr(4), vr(5), vr(12), 8),
+		rsp.inst_vmov(vr(4), vr(6), vr(11), 8),
+		rsp.inst_vmov(vr(4), vr(7), vr(10), 8),
+		single(.VMOV, 2, 6, 2, 5),
+		rsp.inst_vmov(vr(1), vr(8), vr(2), 3),
+		rsp.inst_v_v_v(.VRSQ, vr(3), vr(2), vr(4), 6),
+		vls(.LUV, 1, rsp.S0, 15, 0),
+		vls(.LUV, 2, rsp.S0, 14, 0),
+		vls(.LUV, 3, rsp.S0, 8, 0),
+		vls(.LUV, 0, rsp.S0, 2, 0),
+		vls(.LPV, 5, rsp.S1, 9, 1),
+		vls(.SPV, 6, rsp.S2, 12, -1),
+		vls(.SUV, 7, rsp.S3, 11, 63),
+		rsp.inst_jalr(rsp.RA, rsp.T9),
+		rsp.inst_nop(),
+		rsp.inst_jr(rsp.RA),
+		rsp.inst_nop(),
+	)
+	return
 }
 
 // unroll_operand_forms
@@ -1060,6 +1094,10 @@ main :: proc() {
 	compare_words("single_lane", SINGLE_LANE, single_lane_gnu[:])
 	mpeg1_ops_gnu := MPEG1_OPS_GNU
 	compare_words("mpeg1_ops", MPEG1_OPS, mpeg1_ops_gnu[:])
+	h264 := expected_h264()
+	compare("h264_ops", H264_OPS, h264[:], nil)
+	h264_ops_gnu := H264_OPS_GNU
+	compare_words("h264_ops_gnu", H264_OPS, h264_ops_gnu[:])
 	whole_pins := WHOLE_PINS
 	if len(whole_pins) != 1 || whole_pins[0] != {29, false} {
 		fmt.printfln("whole_pinned: pins %v, want sp", whole_pins)
@@ -1082,7 +1120,7 @@ main :: proc() {
 	// Every rexcode RSP mnemonic (one form each) is diffed above, or is one the
 	// table rejects and none of the templates holds.
 	covered: bit_set[rsp.Mnemonic]
-	for list in ([][]rsp.Instruction{scalar[:], edge[:], fill[:], vector[:], rest[:], cop2[:], vu_code[:], vls_code[:], call[:], whole[:], whole_link[:]}) {
+	for list in ([][]rsp.Instruction{scalar[:], edge[:], fill[:], vector[:], rest[:], cop2[:], vu_code[:], vls_code[:], call[:], whole[:], whole_link[:], h264[:]}) {
 		for inst in list {
 			covered += {inst.mnemonic}
 		}

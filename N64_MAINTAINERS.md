@@ -407,11 +407,13 @@ gives back, and that it calls no routine itself) is the generator's: the
 compiler only names the callee.
 
 The table holds every mnemonic of `core/rexcode/isa/rsp/tablegen/encoding_table.odin`
-(one form each, with its bits and mask) except two: `jalr`, which writes `ra`,
-and `lwv`, which the RSP does not implement (LWC2 sub-opcode 0x0a does nothing;
-`swv` is real and in the table). Seven more, `j`, `jr`, `bltzal`, `bgezal`,
-`mfc0`, `mtc0` and `break`, are in the table for whole Microcode only (see
-below): elsewhere `mnemonic_lookup` hides them. A hidden or missing mnemonic fails
+(one form each, with its bits and mask) except `lwv`, which the RSP does not
+implement (LWC2 sub-opcode 0x0a does nothing; `swv` is real and in the table).
+Eight, `j`, `jr`, `jalr`, `bltzal`, `bgezal`, `mfc0`, `mtc0` and `break`, are in
+the table for whole Microcode only (see below): elsewhere `mnemonic_lookup` hides
+them. The table's `jalr` is GNU as's one-operand `jalr rs`, rd = ra (bits
+`rs<<21 | 31<<11 | 0x09`); rexcode's two-operand `jalr rd, rs` with another rd has
+no table form. A hidden or missing mnemonic fails
 the lookup, and `mnemonic_unavailable_reason` says why.
 
 ### Whole Microcode
@@ -427,7 +429,7 @@ address (a word-aligned 32-bit constant) into the `AttributeContext`, and
 `Asm_rsp::whole_microcode` while they read one, under `rsp_template_body_mutex`,
 saving and restoring it around nested checks. With it set:
 
-- `mnemonic_lookup` finds `j`, `jr`, `bltzal`, `bgezal`, `mfc0`, `mtc0` and
+- `mnemonic_lookup` finds `j`, `jr`, `jalr`, `bltzal`, `bgezal`, `mfc0`, `mtc0` and
   `break`, and
   `register_lookup` finds `%sp`; `register_write_reject_reason` lets the template
   write `gp` and `ra`.
@@ -460,6 +462,9 @@ saving and restoring it around nested checks. With it set:
   matched to ld's encoding of an absolute symbol (`--defsym`): GNU as itself
   rejects a literal branch target out of a REL addend's range, or resolves it
   against the section.
+- `jalr %t9` (rsph264_inter.S's `jalr dcfunc`) jumps to the register's address and
+  writes `ra`; like `jal`, it links (`SideEffectFlag_CALL`), so the CFG falls
+  through after its delay slot.
 - `mfc0`/`mtc0 rt, N` take the CP0 register number 0..15 (`OP_CP0`, bits 15..11),
   and `break` takes an optional code 0..1023 (`OP_CODE10`, bits 25..16).
 - `check_asm_cfg_build` models delay slots as for `#noreorder`
@@ -478,7 +483,7 @@ the name may be spelled `"name"` or `".name"`. Whole Microcode is not a routine:
 `jal (t)` from another template and `rsp_template_address(t)` are errors.
 The compiler emits no ELF and no data: a host generator takes the words from
 `rsp_template_code` and writes the sections libdragon's build expects. The golden
-program's `whole_forms` diffs every form against rexcode, and `bad/` holds each
+program's `whole_forms` diffs every form against rexcode (jalr's in `h264_ops`), and `bad/` holds each
 rejection.
 
 Where rexcode's form is wider than the hardware, the table follows the
@@ -490,7 +495,23 @@ rexcode's `vmov` form: `vmov vd, de, vt, element`, the lane in the vs field.
 Every single-lane op (`vrcp`, `vrcpl`, `vrcph`, `vmov`, `vrsq`, `vrsql`, `vrsqh`)
 writes its destination lane there as 8|lane, as rsp.inc and GNU as do (the RSP
 reads only the low three bits), so the golden program gives rexcode `de` as
-8+lane. `tests/rsp_templates/gnu/single_lane.S` is `valid.single_lane` for GNU
+8+lane. `.r0`-`.r7` in either slot instead writes field N verbatim, as GNU as's
+four-operand `vmov vd, de, vt, element` may (rsph264_intra.S's `vmov $v04,4, v_l3,8`
+and `vmov v_ul_u,0, $v00,0` are `vmov %v04.r4, %v13.e0` and `vmov %v08.r0, %v00.r0`).
+On the destination, `.rN` is vs = N, the lane `.eN` writes with bit 3 clear (ares
+reads `vs & 7`). On the source, `.rN` is element field N, which is not lane N: ares's
+vmov reads lane `de` of vt's VU element pattern N (`vt(e)`), so `.r0` reads vt's lane
+`de`, while vrcp, vrsq and their L/H forms read lane `N & 7`. `.eN` and `.rN` encode
+disjoint fields, so each word has one spelling. `lpv`, `luv`, `spv` and `suv` take
+`.e0`-`.e15`, element field N: rsp.inc's lane accessors stop at `.e7`, and
+rsph264_intra.S writes `luv $v01,15, 0,s0`, `luv %v01.e15, [%s0]` here.
+rexcode's printer writes these as GNU as's numeric forms
+(`vmov $v08, 0, $v00, 0`, `luv $v01, 15, 0, s0`, `jalr ra, t9`). `jalr %ra` is
+rejected: rs = rd is UNPREDICTABLE, and GNU as rejects `jalr $31`.
+`tests/rsp_templates/gnu/h264_ops.S` holds rsph264's lines for GNU as (and lpv, spv
+and suv lines with elements 8-15), which
+`test_h264_ops_match_gnu_as` diffs against `valid.h264_ops` (golden.odin's
+`H264_OPS_GNU`). `tests/rsp_templates/gnu/single_lane.S` is `valid.single_lane` for GNU
 as with libdragon's rsp.inc, diffed when libdragon's toolchain is found; golden.odin's
 `SINGLE_LANE_GNU` holds its words, which the n64 IR of `valid/` is checked against.
 MPEG-1's ops are rsp.inc's: `vmulq vd, vs, vt.e`, `vmacq vd` (vs, vt and the
@@ -571,7 +592,7 @@ Preserve these guarantees:
   that is how a vector parameter takes a lane or VU element, which a bare name
   can't carry. A bare name in a slot that needs a lane is reported.
 - `gp` and `ra` are never written or pinned and `sp` is not a register name.
-- Branches take template labels only; the table has no jump, CP0 or `break`
+- Outside whole Microcode, branches take template labels only; the table has no jump, CP0 or `break`
   form, and its one call, `jal`, takes another `@(rsp)` template. The instruction after a branch is its delay slot; nothing is
   inserted.
 - Def-before-use, delay-slot structure and VU effects stay in Odin64's

@@ -10,9 +10,10 @@ Packages under tests/rsp_templates/:
   golden/  a host program that encodes every form of src/asm_tables_rsp.cpp
            through both the compiler and core:rexcode/isa/rsp and diffs the words
   gnu/     GNU as source for whole Microcode reaching another one
-           (valid.cross_overlay), and the single-lane ops and MPEG-1's ops through
-           rsp.inc (valid.single_lane, valid.mpeg1_ops), diffed when libdragon's
-           toolchain is found
+           (valid.cross_overlay), and the single-lane ops, MPEG-1's ops and the
+           H.264 ucode's raw forms through rsp.inc (valid.single_lane,
+           valid.mpeg1_ops, valid.h264_ops), diffed when libdragon's toolchain is
+           found
 
 `odin check` works with any compiler. The golden program and the byte-order IR
 checks need the compiler's LLVM to have the host and target backends; a fork built
@@ -310,7 +311,7 @@ class Encode(unittest.TestCase):
                 printed.setdefault(parts[0], []).append(int(parts[3]))
         for name in ("scalar_forms", "edge_forms", "fill", "vector_forms", "scalar_rest", "cop2_forms", "vu_forms",
                      "vls_forms", "call_forms", "transform", "shade", "cross_overlay", "cross_package", "single_lane",
-                     "mpeg1_ops"):
+                     "mpeg1_ops", "h264_ops"):
             with self.subTest(template=name):
                 self.assertEqual(printed.get(name), lines[name])
 
@@ -392,6 +393,12 @@ class Encode(unittest.TestCase):
         # vmulq, vmacq (vd only) and vrndp/vrndn, whose 16 forms set vs to 1
         self.assert_rsp_inc_words("mpeg1_ops")
 
+    def test_h264_ops_match_gnu_as(self):
+        # valid.h264_ops against GNU as on gnu/h264_ops.S through libdragon's rsp.inc:
+        # rsph264_intra.S's raw vmov fields below 8 and luv elements 8-15, and
+        # rsph264_inter.S's one-operand jalr in whole Microcode
+        self.assert_rsp_inc_words("h264_ops")
+
     def assert_rsp_inc_words(self, template):
         """Diffs valid.`template`'s words against GNU as on gnu/`template`.S through
         libdragon's rsp.inc, and returns the golden program's output."""
@@ -447,8 +454,9 @@ class Encode(unittest.TestCase):
                 self.assertIn(f'c"{word}{line}', ir)
 
     def test_constants_are_gnu_as_words(self):
-        # valid.cross_overlay's, valid.single_lane's and valid.mpeg1_ops's constants in n64 IR
-        # hold GNU as's words (golden.odin's CROSS_GNU, SINGLE_LANE_GNU and MPEG1_OPS_GNU, from
+        # valid.cross_overlay's, valid.single_lane's, valid.mpeg1_ops's and valid.h264_ops's
+        # constants in n64 IR hold GNU as's words (golden.odin's CROSS_GNU, SINGLE_LANE_GNU,
+        # MPEG1_OPS_GNU and H264_OPS_GNU, from
         # gnu/), each followed by
         # its line, big-endian. Unlike the golden program this needs only the n64 backend,
         # which a MIPS-only LLVM has.
@@ -459,7 +467,7 @@ class Encode(unittest.TestCase):
         self.assertEqual(code, 0, output)
         ir = "".join(p.read_text() for p in directory.glob("*.ll"))
         for template, constant in (("cross_overlay", "CROSS_GNU"), ("single_lane", "SINGLE_LANE_GNU"),
-                                   ("mpeg1_ops", "MPEG1_OPS_GNU")):
+                                   ("mpeg1_ops", "MPEG1_OPS_GNU"), ("h264_ops", "H264_OPS_GNU")):
             with self.subTest(template=template):
                 self.assertIn(self.ir_string(template, constant), ir)
 

@@ -421,6 +421,11 @@ gb_internal bool rsp_template_encode(Entity *e, Array<RspCodeLine> *out, StringM
 				if (!rsp_template_operand_register(e, expr, &reg, nullptr)) {
 					return false;
 				}
+				if (instr->mnemonic == Asm_rsp::M_JALR && reg == 31) {
+					error(expr, "'jalr' jumps through %%ra and links into it, which is UNPREDICTABLE (rs = rd); "
+					      "GNU as rejects 'jalr $31'");
+					return false;
+				}
 				break;
 			case Asm_rsp::OP_VR:
 			case Asm_rsp::OP_VR_ELEM:

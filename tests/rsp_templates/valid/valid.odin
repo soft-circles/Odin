@@ -159,3 +159,36 @@ mpeg1_ops :: asm() {
 mpeg1_ops_code :: proc "contextless" () -> []intrinsics.Rsp_Code_Line {
 	return intrinsics.rsp_template_code(mpeg1_ops)
 }
+
+// GNU as's raw forms in libdragon's rsph264_intra.S and rsph264_inter.S: vmov's
+// destination field below 8 and source element field below 8 (.rN, the field N),
+// lpv/luv/spv/suv's element field 8-15 (.e8-.e15), and jalr's one-operand form,
+// which links through ra and so is whole Microcode's; gnu/h264_ops.S is the same
+// code for GNU as (golden.odin's H264_OPS_GNU)
+@(rsp, rsp_origin = 0xA4001000)
+h264_ops :: asm() -> ! {
+	vmov  %v08.r0, %v00.r0
+	vmov  %v04.r4, %v13.e0
+	vmov  %v04.r5, %v12.e0
+	vmov  %v04.r6, %v11.e0
+	vmov  %v04.r7, %v10.e0
+	vmov  %v02.e6, %v02.e5
+	vmov  %v01.e0, %v02.r3
+	vrsq  %v03.r2, %v04.r6
+	luv   %v01.e15, [%s0]
+	luv   %v02.e14, [%s0]
+	luv   %v03.e8, [%s0]
+	luv   %v00.e2, [%s0]
+	lpv   %v05.e9, [%s1 + 8]
+	spv   %v06.e12, [%s2 - 8]
+	suv   %v07.e11, [%s3 + 504]
+	jalr  %t9
+	nop
+	jr    %ra
+	nop
+}
+
+@(export)
+h264_ops_code :: proc "contextless" () -> []intrinsics.Rsp_Code_Line {
+	return intrinsics.rsp_template_code(h264_ops)
+}

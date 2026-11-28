@@ -91,6 +91,8 @@ run_rsp_printer_tests :: proc() {
 	check_print(rsp.inst_r_m  (.SW,    rsp.FP, rsp.mem(rsp.GP, -8)), "sw fp, -8(gp)",      0xAF9EFFF8)
 	check_print(rsp.inst_r_i  (.LUI,   rsp.T0, 0x1234),              "lui t0, 4660",       0x3C081234)
 	check_print(rsp.inst_r    (.JR,    rsp.RA),                      "jr ra",              0x03E00008)
+	// GNU as's one-operand `jalr t9` is rd = ra
+	check_print(rsp.inst_jalr (rsp.RA, rsp.T9),                      "jalr ra, t9",        0x0320F809)
 	// BREAK's 20-bit code spans bits 25-6; a lone `break N` is bits 25-16.
 	check_print(rsp.Instruction{mnemonic = .BREAK, operand_count = 1, length = 4,
 		ops = {rsp.op_imm(1 << 10, 4), {}, {}, {}}}, "break 1",    0x0001000D)
@@ -131,6 +133,9 @@ run_rsp_printer_tests :: proc() {
 	check_print(rsp.inst_vmov(rsp.VR1, rsp.VR0, rsp.VR2, 9), "vmov $v01, 0, $v02, 9", 0x4B220073)
 	// vmov's destination lane is its vs field, like the other single-lane ops'
 	check_print(rsp.inst_vmov(rsp.VR19, rsp.VR5, rsp.VR21, 15), "vmov $v19, 5, $v21, 15", 0x4BF52CF3)
+	// The fields print as they are: rsph264_intra.S's vs below 8 and element 0
+	check_print(rsp.inst_vmov(rsp.VR8, rsp.VR0, rsp.VR0, 0), "vmov $v08, 0, $v00, 0", 0x4A000233)
+	check_print(rsp.inst_vmov(rsp.VR4, rsp.VR4, rsp.VR13, 8), "vmov $v04, 4, $v13, 8", 0x4B0D2133)
 	// vsar: rsp.inc only takes `vsar vd, element` (vs = vt = 0, element 8-10);
 	// anything else goes through its generic `vectorOp`.
 	check_print(rsp.inst_v_v_v(.VSAR, rsp.VR1, rsp.VR0, rsp.VR0, 8), "vsar $v01, 8", 0x4B00005D)
@@ -157,6 +162,11 @@ run_rsp_printer_tests :: proc() {
 	check_print(rsp.inst_v_vmem(.LLV, rsp.VR3, rsp.vmem(rsp.A1, 12, 2)),   "llv $v03, 12, 8, a1",    0xC8A31602)
 	check_print(rsp.inst_v_vmem(.LTV, rsp.VR5, rsp.vmem(rsp.A0, 2, 63)),   "ltv $v05, 2, 1008, a0",  0xC885593F)
 	check_print(rsp.inst_v_vmem(.SWV, rsp.VR6, rsp.vmem(rsp.T1, 0, -1)),   "swv $v06, 0, -16, t1",   0xE926507F)
+	// Packed loads/stores take element fields 8-15 too, as rsph264_intra.S's luv
+	check_print(rsp.inst_v_vmem(.LUV, rsp.VR1, rsp.vmem(rsp.S0, 15, 0)),   "luv $v01, 15, 0, s0",    0xCA013F80)
+	check_print(rsp.inst_v_vmem(.LPV, rsp.VR5, rsp.vmem(rsp.S1, 9, 1)),    "lpv $v05, 9, 8, s1",     0xCA253481)
+	check_print(rsp.inst_v_vmem(.SPV, rsp.VR6, rsp.vmem(rsp.S2, 12, -1)),  "spv $v06, 12, -8, s2",   0xEA46367F)
+	check_print(rsp.inst_v_vmem(.SUV, rsp.VR7, rsp.vmem(rsp.S3, 11, 63)),  "suv $v07, 11, 504, s3",  0xEA673DBF)
 	// rsp.inc has no `lwv`; its `loadVector` takes the raw 7-bit offset field.
 	check_print(rsp.inst_v_vmem(.LWV, rsp.VR6, rsp.vmem(rsp.T1, 3, -1)),   "loadVector 0b01010, $v06, 3, 127, t1", 0xC92651FF)
 
