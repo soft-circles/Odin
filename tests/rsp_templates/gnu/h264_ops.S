@@ -1,7 +1,9 @@
 # GNU as's words for valid.h264_ops: the forms of libdragon's rsph264_intra.S and
 # rsph264_inter.S (libdragon preview f6807678) that rsp.inc's accessors cannot name.
 # vmov's four-operand form with a raw destination field below 8 or source element
-# below 8, luv's element field 8-15, and jalr's one-operand form, rd = ra.
+# below 8, luv's element field 8-15, and jalr's one-operand form, rd = ra, as those
+# files write them. The lpv, spv and suv lines are not theirs: they cover the same
+# element fields 8-15 on the other packed ops.
 # test_rsp_templates.py assembles it with -march=mips1 -mabi=32 (N64_RSPASFLAGS)
 # and -I $N64_INST/mips64-elf/include (where libdragon installs rsp.inc) when libdragon's toolchain is found.
 #include <rsp.inc>

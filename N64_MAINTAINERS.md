@@ -483,7 +483,7 @@ the name may be spelled `"name"` or `".name"`. Whole Microcode is not a routine:
 `jal (t)` from another template and `rsp_template_address(t)` are errors.
 The compiler emits no ELF and no data: a host generator takes the words from
 `rsp_template_code` and writes the sections libdragon's build expects. The golden
-program's `whole_forms` diffs every form against rexcode, and `bad/` holds each
+program's `whole_forms` diffs every form against rexcode (jalr's in `h264_ops`), and `bad/` holds each
 rejection.
 
 Where rexcode's form is wider than the hardware, the table follows the
@@ -507,7 +507,8 @@ disjoint fields, so each word has one spelling. `lpv`, `luv`, `spv` and `suv` ta
 rsph264_intra.S writes `luv $v01,15, 0,s0`, `luv %v01.e15, [%s0]` here.
 rexcode's printer writes all of these as rsp.inc's numeric forms
 (`vmov $v08, 0, $v00, 0`, `luv $v01, 15, 0, s0`, `jalr ra, t9`).
-`tests/rsp_templates/gnu/h264_ops.S` holds rsph264's lines for GNU as, which
+`tests/rsp_templates/gnu/h264_ops.S` holds rsph264's lines for GNU as (and lpv, spv
+and suv lines with elements 8-15), which
 `test_h264_ops_match_gnu_as` diffs against `valid.h264_ops` (golden.odin's
 `H264_OPS_GNU`). `tests/rsp_templates/gnu/single_lane.S` is `valid.single_lane` for GNU
 as with libdragon's rsp.inc, diffed when libdragon's toolchain is found; golden.odin's

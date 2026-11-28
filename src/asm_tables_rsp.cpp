@@ -1288,7 +1288,8 @@ Asm_rsp::FormShape const Asm_rsp::form_shapes[SHAPE_COUNT] = {
 
 // -----------------------------------------------------------------------------
 // Forms. Rows for one mnemonic must be adjacent and appear in Mnemonic order.
-// Bits and masks are core:rexcode/isa/rsp/tablegen/encoding_table.odin's.
+// Bits and masks are core:rexcode/isa/rsp/tablegen/encoding_table.odin's, except
+// jalr's: rexcode's form is `jalr rd, rs`, and the table's `jalr rs` fixes rd = ra.
 // -----------------------------------------------------------------------------
 
 // Clobber record: CLB(written, read, writes_mem, reads_mem, side_effects)
