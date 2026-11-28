@@ -173,6 +173,8 @@ h264_ops :: asm() -> ! {
 	vmov  %v04.r6, %v11.e0
 	vmov  %v04.r7, %v10.e0
 	vmov  %v02.e6, %v02.e5
+	vmov  %v01.e0, %v02.r3
+	vrsq  %v03.r2, %v04.r6
 	luv   %v01.e15, [%s0]
 	luv   %v02.e14, [%s0]
 	luv   %v03.e8, [%s0]

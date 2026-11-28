@@ -579,6 +579,25 @@ whole :: asm() -> ! {
 	nop
 }
 
+// jalr has a delay slot, and rs = rd = ra is UNPREDICTABLE
+@(rsp, rsp_origin = 0xA4001000)
+whole_jalr_slot :: asm() -> ! {
+.top:
+	jalr  %t9
+	j     .top // ERROR: 'j' cannot sit in the delay slot of 'jalr'
+	j     .top
+	nop
+}
+
+@(rsp, rsp_origin = 0xA4001000)
+whole_jalr_ra :: asm() -> ! {
+.top:
+	jalr  %ra // ERROR: 'jalr' jumps through %ra and links into it
+	nop
+	j     .top
+	nop
+}
+
 @(rsp, rsp_origin = 0xA4001000)
 whole_ok :: asm() -> ! {
 .top:

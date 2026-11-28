@@ -987,7 +987,7 @@ struct Asm_rsp {
 			       ".r0-.r7 (vs 0-7)";
 		case OP_VR_LANE:
 			return "is not a source lane; a single-lane instruction reads one lane, .e0-.e7 (element 8-15), or "
-			       ".r0-.r7 (element 0-7)";
+			       "takes .r0-.r7, the raw element field 0-7";
 		case OP_VR:
 			return "takes no element accessor: only a VU instruction's last operand selects elements";
 		}

@@ -482,9 +482,9 @@ MPEG1_OPS_GNU :: [?]u32{
 // valid.h264_ops: GNU as's words for gnu/h264_ops.S, through libdragon's rsp.inc
 H264_OPS :: intrinsics.rsp_template_code(valid.h264_ops)
 H264_OPS_GNU :: [?]u32{
-	0x4a000233, 0x4b0d2133, 0x4b0c2933, 0x4b0b3133, 0x4b0a3933, 0x4ba270b3, 0xca013f80, 0xca023f00,
-	0xca033c00, 0xca003900, 0xca253481, 0xea46367f, 0xea673dbf, 0x0320f809, 0x00000000, 0x03e00008,
-	0x00000000,
+	0x4a000233, 0x4b0d2133, 0x4b0c2933, 0x4b0b3133, 0x4b0a3933, 0x4ba270b3, 0x4a624073, 0x4ac410f4,
+	0xca013f80, 0xca023f00, 0xca033c00, 0xca003900, 0xca253481, 0xea46367f, 0xea673dbf, 0x0320f809,
+	0x00000000, 0x03e00008, 0x00000000,
 }
 CROSS_GNU :: [?]u32{
 	0x1022ffc0, 0x00000000, 0x1403ffc0, 0x00000000, 0x0481ffbc, 0x00000000, 0x18a0ffbc, 0x00000000,
@@ -690,6 +690,8 @@ expected_h264 :: proc() -> (code: [dynamic]rsp.Instruction) {
 		rsp.inst_vmov(vr(4), vr(6), vr(11), 8),
 		rsp.inst_vmov(vr(4), vr(7), vr(10), 8),
 		single(.VMOV, 2, 6, 2, 5),
+		rsp.inst_vmov(vr(1), vr(8), vr(2), 3),
+		rsp.inst_v_v_v(.VRSQ, vr(3), vr(2), vr(4), 6),
 		vls(.LUV, 1, rsp.S0, 15, 0),
 		vls(.LUV, 2, rsp.S0, 14, 0),
 		vls(.LUV, 3, rsp.S0, 8, 0),

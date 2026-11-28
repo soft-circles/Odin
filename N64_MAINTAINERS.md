@@ -505,8 +505,9 @@ vmov reads lane `de` of vt's VU element pattern N (`vt(e)`), so `.r0` reads vt's
 disjoint fields, so each word has one spelling. `lpv`, `luv`, `spv` and `suv` take
 `.e0`-`.e15`, element field N: rsp.inc's lane accessors stop at `.e7`, and
 rsph264_intra.S writes `luv $v01,15, 0,s0`, `luv %v01.e15, [%s0]` here.
-rexcode's printer writes all of these as rsp.inc's numeric forms
-(`vmov $v08, 0, $v00, 0`, `luv $v01, 15, 0, s0`, `jalr ra, t9`).
+rexcode's printer writes these as GNU as's numeric forms
+(`vmov $v08, 0, $v00, 0`, `luv $v01, 15, 0, s0`, `jalr ra, t9`). `jalr %ra` is
+rejected: rs = rd is UNPREDICTABLE, and GNU as rejects `jalr $31`.
 `tests/rsp_templates/gnu/h264_ops.S` holds rsph264's lines for GNU as (and lpv, spv
 and suv lines with elements 8-15), which
 `test_h264_ops_match_gnu_as` diffs against `valid.h264_ops` (golden.odin's
