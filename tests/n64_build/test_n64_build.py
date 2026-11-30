@@ -274,6 +274,15 @@ class N64OptionValidationTests(unittest.TestCase):
 		result = run_build(self.app, "-n64-dso:module.dso=module.c", "-n64-dso:module.dso=module.c")
 		self.assertIn("-n64-dso names module.dso twice", result.stdout)
 
+	def test_an_odin_package_dso_module_has_no_other_sources(self):
+		(self.app / "module.c").write_text("int module(void) { return 1; }\n", encoding="utf-8")
+		package = self.app / "overlay"
+		package.mkdir()
+		diagnostic = "-n64-dso module module.dso names an Odin package directory, which must be its only source"
+		for option in ("-n64-dso:module.dso=overlay,module.c", "-n64-dso:module.dso=module.c,overlay"):
+			with self.subTest(option=option):
+				self.assert_invalid_option(option, diagnostic)
+
 	def test_n64_options_are_rejected_for_host_builds(self):
 		description = self.root / "host.sdk"
 		description.write_text("linker-script n64.ld\n", encoding="utf-8")
@@ -1073,6 +1082,92 @@ class N64StubPackagingTests(unittest.TestCase):
 		              result.stdout)
 		self.assertEqual(self.calls(), [])
 
+	def test_a_no_crt_build_links_only_the_odin_objects_from_a_description_without_crt_or_libraries(self):
+		app = create_app(self.root, "crtless app")
+		(app / "main.odin").write_text(
+			"package n64_build_fixture\n\n"
+			"@(export, link_name=\"__odin_n64_write\") w :: proc \"c\" (data: rawptr, size: int) -> int { return size }\n"
+			"@(export, link_name=\"__odin_n64_abort\") a :: proc \"c\" () -> ! { for {} }\n"
+			"@(export, link_name=\"__odin_n64_heap_alloc\") h :: proc \"c\" (size: int) -> rawptr { return nil }\n"
+			"@(export, link_name=\"__odin_n64_heap_resize\") r :: proc \"c\" (p: rawptr, size: int) -> rawptr { return nil }\n"
+			"@(export, link_name=\"__odin_n64_heap_free\") f :: proc \"c\" (p: rawptr) {}\n"
+			"main :: proc() {}\n",
+			encoding="utf-8",
+		)
+		(self.root / "crtless.ld").touch()
+		description = self.write_description(self.root / "crtless.sdk", (
+			"linker-script {dir}/crtless.ld\n"
+			"link-flags --gc-sections\n"
+			"tool n64tool {sdk}/bin/n64tool\n"
+		))
+		output = app / "crtless.z64"
+		build = self.intermediates(output)
+
+		result = self.build(app, output, f"-n64-sdk:{description}", "-no-crt")
+
+		self.assertEqual(result.returncode, 0, result.stdout)
+		link = self.calls()[0]
+		self.assertEqual(link["tool"], "ld.lld")
+		self.assertEqual(link["argv"][:3], ["-EB", "-o", str(build / "odin-n64.elf")])
+		objects = link["argv"][3:link["argv"].index(f"-T{self.root / 'crtless.ld'}")]
+		self.assertTrue(objects and all(path.endswith(".o") and "crt" not in Path(path).name.split("-")[-1]
+		                                for path in objects), link["argv"])
+		self.assertEqual(
+			link["argv"][3 + len(objects):],
+			[f"-T{self.root / 'crtless.ld'}", "--gc-sections", f"-Map={build / 'odin-n64.map'}", "--cref"],
+		)
+
+	def test_an_odin_package_dso_module_builds_with_a_second_compiler_run(self):
+		description = self.dso_sdk_description()
+		app, assets = self.create_dso_app()
+		package = app / "overlay pkg"
+		package.mkdir()
+		(package / "overlay.odin").write_text(
+			"package overlay\n\n"
+			"import \"fixture:shared\"\n\n"
+			"@(export, link_name=\"overlay_value\") overlay_value :: proc \"c\" () -> int { return VALUE + shared.BASE }\n"
+			"VALUE :: #config(OVERLAY_VALUE, 0)\n",
+			encoding="utf-8",
+		)
+		shared = self.root / "collection/shared"
+		shared.mkdir(parents=True)
+		(shared / "shared.odin").write_text("package shared\n\nBASE :: 100\n", encoding="utf-8")
+		collection = f"-collection:fixture={self.root / 'collection'}"
+		output = app / "odin-dso.z64"
+		build = self.intermediates(output)
+
+		result = self.build(app, output, f"-n64-sdk:{description}", f"-n64-assets:{assets}",
+		                    f"-n64-dso:levels/overlay.dso={package}", "-define:OVERLAY_VALUE=7", "-o:speed",
+		                    collection, "-n64-title:Odin DSO", "-keep-temp-files", "-show-system-calls")
+
+		self.assertEqual(result.returncode, 0, result.stdout)
+		calls = self.calls()
+		self.assertEqual(
+			[call["tool"] for call in calls],
+			["ld.lld", "n64dso", "n64sym", "n64dso-extern", "ld.lld", "n64sym", "n64dso-msym",
+			 "llvm-strip", "n64elfcompress", "mkdfs", "n64tool", "ed64romconfig"],
+		)
+		odin_dir = build / "dso/0/odin"
+		child = result.stdout.split("[SYSTEM CALL] n64-dso-odin\n", 1)[1].splitlines()[0]
+		self.assertIn(f"build {package} -target:n64 -build-mode:obj -no-entry-point -n64-no-small-data "
+		              f"-out:{odin_dir / 'overlay.o'} -define:OVERLAY_VALUE=7 -o:speed {collection}", child)
+		self.assertNotIn("-n64-title", child)
+		dso_link = calls[0]
+		elf = build / "dso/0/overlay.elf"
+		objects = dso_link["argv"][dso_link["argv"].index(str(elf)) + 1:]
+		# -o:speed builds one module, so one object; other modes write one per package file group, all linked.
+		self.assertTrue(objects, dso_link["argv"])
+		self.assertEqual(objects, sorted(str(path) for path in odin_dir.glob("*.o")))
+		self.assertEqual(calls[1]["argv"], ["-o", str(assets / "levels"), "-c", "1", str(elf)])
+
+		self.log.unlink()
+		clean = app / "odin-dso clean.z64"
+		result = self.build(app, clean, f"-n64-sdk:{description}", f"-n64-assets:{assets}",
+		                    f"-n64-dso:levels/overlay.dso={package}", collection)
+		self.assertEqual(result.returncode, 0, result.stdout)
+		self.assertNotIn("could not completely remove", result.stdout)
+		self.assertFalse(self.intermediates(clean).exists())
+
 	def write_description(self, path: Path, text: str) -> Path:
 		path.parent.mkdir(parents=True, exist_ok=True)
 		path.write_text(text, encoding="utf-8")
@@ -1669,7 +1764,7 @@ class N64EndToEndBuildTests(unittest.TestCase):
 	def test_incompatible_generic_link_options_are_rejected(self):
 		cases = {
 			"position-independent relocation": ("-reloc-mode:pic", "require -reloc-mode:static"),
-			"custom CRT policy": ("-no-crt", "do not support -no-crt"),
+			"no entry point": ("-no-entry-point", "do not support -no-entry-point"),
 			"linker-only output": ("-print-linker-flags", "use -show-system-calls"),
 		}
 		for name, (option, diagnostic) in cases.items():

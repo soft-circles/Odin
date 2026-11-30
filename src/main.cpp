@@ -433,6 +433,7 @@ enum BuildFlagKind {
 	BuildFlag_N64Pack,
 	BuildFlag_N64CFlags,
 	BuildFlag_N64Dso,
+	BuildFlag_N64NoSmallData,
 	BuildFlag_Subtarget,
 	BuildFlag_Debug,
 	BuildFlag_DisableAssert,
@@ -769,7 +770,29 @@ gb_internal bool n64_parse_existing_path(String const &option, String const &val
 	return true;
 }
 
-// -n64-dso:<name>=<source>[,<source>...], where name is the module's path under -n64-assets.
+// The flags an Odin package -n64-dso module is built with, as written on this command line: the ones that change
+// what its code is or where its imports resolve.
+gb_internal void n64_note_dso_odin_flag(BuildFlagKind kind, String const &flag) {
+	switch (kind) {
+	case BuildFlag_Collection:
+	case BuildFlag_Define:
+	case BuildFlag_OptimizationMode:
+	case BuildFlag_Debug:
+	case BuildFlag_NoCRT:
+	case BuildFlag_DisableAssert:
+	case BuildFlag_NoBoundsCheck:
+		break;
+	default:
+		return;
+	}
+	if (build_context.n64.dso_odin_flags.data == nullptr) {
+		array_init(&build_context.n64.dso_odin_flags, permanent_allocator());
+	}
+	array_add(&build_context.n64.dso_odin_flags, copy_string(permanent_allocator(), flag));
+}
+
+// -n64-dso:<name>=<source>[,<source>...], where name is the module's path under -n64-assets and the sources are C, C++
+// and VR4300 assembly files or one Odin package directory.
 gb_internal bool n64_parse_dso(String const &value) {
 	isize equals = string_index_byte(value, '=');
 	String name = equals < 0 ? String{} : string_trim_whitespace(substring(value, 0, equals));
@@ -793,12 +816,26 @@ gb_internal bool n64_parse_dso(String const &value) {
 		String source = comma < 0 ? rest : substring(rest, 0, comma);
 		rest = comma < 0 ? String{} : substring(rest, comma+1, rest.len);
 		String path = {};
+		String trimmed = string_trim_whitespace(source);
+		if (is_build_flag_path_valid(trimmed) && path_is_directory(path_to_full_path(temporary_allocator(), trimmed))) {
+			// An Odin package: the module's only source.
+			if (!n64_parse_existing_path(STR_LIT("-n64-dso"), source, true, &path)) {
+				return false;
+			}
+			if (dso.sources.count > 0 || rest.len > 0) {
+				gb_printf_err("-n64-dso module %.*s names an Odin package directory, which must be its only source\n", LIT(name));
+				return false;
+			}
+			dso.package = path;
+			array_add(&dso.sources, path);
+			continue;
+		}
 		if (!n64_parse_existing_path(STR_LIT("-n64-dso"), source, false, &path)) {
 			return false;
 		}
 		String extension = path_extension(path, false);
 		if ((extension != "c" && extension != "cpp" && extension != "S") || string_starts_with(remove_directory_from_path(path), STR_LIT("rsp"))) {
-			gb_printf_err("-n64-dso sources must be .c, .cpp or VR4300 .S files, got %.*s\n", LIT(path));
+			gb_printf_err("-n64-dso sources must be .c, .cpp or VR4300 .S files, or one Odin package directory, got %.*s\n", LIT(path));
 			return false;
 		}
 		array_add(&dso.sources, path);
@@ -846,6 +883,7 @@ gb_internal bool parse_build_flags(Array<String> args) {
 	add_flag(&build_flags, BuildFlag_N64Pack,                 str_lit("n64-pack"),                  BuildFlagParam_String,  Command__does_build);
 	add_flag(&build_flags, BuildFlag_N64CFlags,               str_lit("n64-cflags"),                BuildFlagParam_String,  Command__does_build);
 	add_flag(&build_flags, BuildFlag_N64Dso,                  str_lit("n64-dso"),                   BuildFlagParam_String,  Command__does_build, true);
+	add_flag(&build_flags, BuildFlag_N64NoSmallData,          str_lit("n64-no-small-data"),         BuildFlagParam_None,    Command__does_build);
 	add_flag(&build_flags, BuildFlag_Subtarget,               str_lit("subtarget"),                 BuildFlagParam_String,  Command__does_check);
 	add_flag(&build_flags, BuildFlag_Debug,                   str_lit("debug"),                     BuildFlagParam_None,    Command__does_check);
 	add_flag(&build_flags, BuildFlag_DisableAssert,           str_lit("disable-assert"),            BuildFlagParam_None,    Command__does_check);
@@ -1131,6 +1169,7 @@ gb_internal bool parse_build_flags(Array<String> args) {
 							break;
 						}
 
+						if (ok) n64_note_dso_odin_flag(bf.kind, flag);
 						if (ok) switch (bf.kind) {
 						case BuildFlag_Help:
 							build_context.show_help = true;
@@ -1615,6 +1654,9 @@ gb_internal bool parse_build_flags(Array<String> args) {
 							GB_ASSERT(value.kind == ExactValue_String);
 							build_context.n64.cflags = value.value_string;
 							build_context.n64_rom_options_given = true;
+							break;
+						case BuildFlag_N64NoSmallData:
+							build_context.n64.no_small_data = true;
 							break;
 						case BuildFlag_N64Dso:
 							GB_ASSERT(value.kind == ExactValue_String);
@@ -3750,7 +3792,13 @@ gb_internal int print_show_help(String const arg0, String command, String option
 		if (print_flag("-n64-dso:<name>=<source>[,<source>...]")) {
 			print_usage_line(2, "Builds a DSO module from the sources into the -n64-assets directory as <name>, with its");
 			print_usage_line(2, "symbols beside it, and links and packages the ROM with the modules' externs and msym.");
-			print_usage_line(2, "May be repeated. Example: -n64-dso:overlay1.dso=overlay1.c");
+			print_usage_line(2, "The sources are .c, .cpp and VR4300 .S files, or one Odin package directory, which this");
+			print_usage_line(2, "compiler builds with -build-mode:obj -no-entry-point -n64-no-small-data and this command's");
+			print_usage_line(2, "-collection, -define, -o, -debug, -no-crt, -disable-assert and -no-bounds-check flags.");
+			print_usage_line(2, "May be repeated. Examples: -n64-dso:overlay1.dso=overlay1.c -n64-dso:actor.dso=overlays/actor");
+		}
+		if (print_flag("-n64-no-small-data")) {
+			print_usage_line(2, "Places no data in .sdata or .sbss and reaches none through $gp, as a DSO needs (GCC's -G 0).");
 		}
 		if (print_flag("-n64-cflags:<string>")) {
 			print_usage_line(2, "Appends flags to the SDK compile of foreign-imported .c, .cpp and .S sources.");

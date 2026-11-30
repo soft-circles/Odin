@@ -210,6 +210,36 @@ those symbols and its description declares at least `sdk-library c dragon`.
 Foreign C and assembly sources still compile against the SDK's
 `mips64-elf/include`, and the packaging steps keep `n64.mk`'s arguments.
 
+### Builds without crt or libc
+
+With `-no-crt`, the N64 runtime imports nothing from libc or libdragon, and a
+description that names no `startup`, `finish`, `libraries` or
+`system-libraries` links a ROM from Odin objects alone: no crt objects and no
+`-lc`, `-lm`, `-lgcc` or `-lstdc++`. The runtime then defines `memcpy`,
+`memmove`, `memset`, `bzero` and `memcmp` itself, and the embedder defines these
+C-ABI hooks, in Odin or otherwise:
+
+| Symbol | Signature | Contract |
+| --- | --- | --- |
+| `__odin_n64_write` | `proc "c" (data: rawptr, size: int) -> int` | Writes runtime output such as panic messages; returns the bytes written |
+| `__odin_n64_abort` | `proc "c" () -> !` | Stops after a panic or failed assertion |
+| `__odin_n64_heap_alloc` | `proc "c" (size: int) -> rawptr` | `malloc`'s contract; the runtime zeroes what it needs zeroed |
+| `__odin_n64_heap_resize` | `proc "c" (ptr: rawptr, size: int) -> rawptr` | `realloc`'s contract |
+| `__odin_n64_heap_free` | `proc "c" (ptr: rawptr)` | `free`'s contract |
+
+The startup is the embedder's too: the description's linker script names the
+entry, which sets COP0 Status and `$gp` and zeroes `.sbss` and `.bss`, as
+libdragon's `entrypoint.S` does, then calls `__odin_n64_main`, a C-ABI
+`proc "c" () -> i32` that the runtime exports under `-no-crt`. It runs the
+[runtime contract](#runtime-contract)'s steps as `main` does. Odin reserves the
+link name `main`, and an `asm` template that names `main` binds to the
+package's Odin `main`, which takes a context pointer, so Odin startup code calls
+`__odin_n64_main` instead.
+[tests/n64_build/crtless](tests/n64_build/crtless) is a complete example: its
+description, its linker script, and an app that defines `_start` and the hooks
+in Odin. `-no-entry-point` stays refused for executables. Without `-no-crt`
+the runtime imports from libc and libdragon as above.
+
 ## Visible quickstart
 
 The canonical visible quickstart is [Odin64 Pong](https://github.com/soft-circles/Odin64/tree/main/examples/pong).
@@ -295,7 +325,7 @@ The integrated executable pipeline also rejects these combinations:
 - static-library or dynamic-library output;
 - LTO;
 - relocation modes other than `-reloc-mode:static`;
-- `-no-crt` or `-no-entry-point`;
+- `-no-entry-point`;
 - `-linker`;
 - `-print-linker-flags` (use `-show-system-calls` instead);
 - foreign inputs other than static `.o` and `.a` files and `.c` and `.S`
@@ -420,6 +450,29 @@ linker script, and `n64dso-msym` writes the ROM's symbol table for them, which
 `bin/mips64-elf-readelf`, so it gets the SDK root as `N64_INST`. The option
 needs `-n64-assets`, a `dso-linker-script` and the `n64dso`, `n64dso-extern`,
 `n64dso-msym` and `n64sym` tools.
+
+A source that is a directory is an Odin package, and the module's only source:
+
+```sh
+odin build . -target:n64 -n64-sdk:dso.sdk -n64-assets:filesystem \
+  -n64-dso:actor.dso=overlays/actor
+```
+
+Odin builds the package with a second run of itself, with
+`-build-mode:obj -no-entry-point -n64-no-small-data` and this command's
+`-collection`, `-define`, `-o`, `-debug`, `-no-crt`, `-disable-assert` and
+`-no-bounds-check` flags, then links its objects as above. `-n64-no-small-data`
+is GCC's `-G 0`: the module has no `.sdata` or `.sbss` and reaches nothing
+through `$gp`, which belongs to the ROM. Each module carries its own copy of the
+runtime, whose `@(init)` and `@(fini)` procedures do not run; an exported
+`proc "c"` sets `context = runtime.default_context()` before it allocates. A
+build without an entry point has no default temporary arena, so the module's
+`context.temp_allocator` fails allocations; the ROM keeps the only arena. The
+module imports the heap and output symbols from the ROM: libc's `malloc`,
+`realloc`, `free`, `write`, `memcpy`, `memmove` and `memset` and libdragon's
+`debug_init_emulog`, or with `-no-crt` the `__odin_n64_*` hooks, and defines its
+own `mem*` procedures. [tests/n64_build/overlay](tests/n64_build/overlay) loads
+one through libdragon's `dlopen`.
 
 ## Add extended metadata
 

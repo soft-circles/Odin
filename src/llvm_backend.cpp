@@ -3679,8 +3679,10 @@ gb_internal bool lb_generate_code(lbGenerator *gen) {
 
 	if (build_context.metrics.os == TargetOs_n64) {
 		// libdragon's GCC reaches globals of 8 bytes or less through $gp (-G 8, -mgpopt), and n64.ld sets _gp in
-		// .sdata, so Odin places and reaches them the same way.
-		char const *llvm_args[] = {"odin", "-mgpopt", "-mips-ssection-threshold=8"};
+		// .sdata, so Odin places and reaches them the same way. A DSO has no $gp of its own, so -n64-no-small-data
+		// builds as n64.mk's %.dso rule does, with -G 0.
+		char const *threshold = build_context.n64.no_small_data ? "-mips-ssection-threshold=0" : "-mips-ssection-threshold=8";
+		char const *llvm_args[] = {"odin", "-mgpopt", threshold};
 		LLVMParseCommandLineOptions(gb_count_of(llvm_args), llvm_args, nullptr);
 	}
 
