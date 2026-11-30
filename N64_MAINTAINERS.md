@@ -231,6 +231,16 @@ language entry point, and runs cleanup. The heap allocator delegates to the
 pinned C runtime's `malloc`, `realloc`, and `free`, with Odin-side zeroing for
 ordinary allocations.
 
+Under `ODIN_NO_CRT` the runtime imports nothing from libc or libdragon: the
+`foreign import "system:c"` and `"system:dragon"` declarations sit inside
+`when !ODIN_NO_CRT`, the heap calls `__odin_n64_heap_alloc`, `_resize` and
+`_free`, output and abort call `__odin_n64_write` and `__odin_n64_abort`,
+`os_specific_n64.odin` defines `memcmp` beside `procs.odin`'s `mem*`, and
+`entry_n64.odin` also exports `__odin_n64_main` for an Odin startup, which
+cannot name `main`. Keep every change to the default path inside the
+`!ODIN_NO_CRT` branches, so that default ROMs stay byte-identical;
+[N64_BUILD.md](N64_BUILD.md#builds-without-crt-or-libc) documents the hooks.
+
 The temporary allocator has 256 KiB by default and is configured at compile
 time by `N64_TEMP_ARENA_SIZE`. It supports aligned allocation, zeroing,
 grow/shrink resize, feature queries, and bulk reset. It does not support
