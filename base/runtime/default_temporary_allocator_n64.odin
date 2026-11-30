@@ -11,7 +11,10 @@ N64_TEMP_ARENA_SIZE: int : #config(N64_TEMP_ARENA_SIZE, 256 * Kilobyte)
 // default allocator uses only the fixed storage below.
 DEFAULT_TEMP_ALLOCATOR_BACKING_SIZE :: N64_TEMP_ARENA_SIZE
 
-NO_DEFAULT_TEMP_ALLOCATOR :: false
+// A build with no entry point, such as an -n64-dso module, has no default temporary arena: the arena is the
+// executable's, and a module that kept its own would carry N64_TEMP_ARENA_SIZE bytes of .bss. Its context's
+// temp_allocator then has no data and fails allocations.
+NO_DEFAULT_TEMP_ALLOCATOR :: ODIN_NO_ENTRY_POINT
 
 Default_Temp_Allocator :: struct {
 	buffer: [N64_TEMP_ARENA_SIZE]byte,
@@ -219,9 +222,11 @@ default_temp_allocator_proc :: proc(
 
 @(require_results)
 default_temp_allocator_temp_begin :: proc(loc := #caller_location) -> (mark: N64_Temp_Arena_Mark) {
-	if context.temp_allocator.data == &global_default_temp_allocator_data {
-		mark.arena = &global_default_temp_allocator_data
-		mark.used = global_default_temp_allocator_data.used
+	when !NO_DEFAULT_TEMP_ALLOCATOR {
+		if context.temp_allocator.data == &global_default_temp_allocator_data {
+			mark.arena = &global_default_temp_allocator_data
+			mark.used = global_default_temp_allocator_data.used
+		}
 	}
 	return
 }
@@ -251,7 +256,9 @@ default_temp_allocator :: proc(allocator: ^Default_Temp_Allocator) -> Allocator 
 	}
 }
 
-@(fini, private)
-_destroy_n64_temp_allocator_fini :: proc "contextless" () {
-	default_temp_allocator_destroy(&global_default_temp_allocator_data)
+when !NO_DEFAULT_TEMP_ALLOCATOR {
+	@(fini, private)
+	_destroy_n64_temp_allocator_fini :: proc "contextless" () {
+		default_temp_allocator_destroy(&global_default_temp_allocator_data)
+	}
 }
