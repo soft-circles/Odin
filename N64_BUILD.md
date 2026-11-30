@@ -465,7 +465,9 @@ Odin builds the package with a second run of itself, with
 is GCC's `-G 0`: the module has no `.sdata` or `.sbss` and reaches nothing
 through `$gp`, which belongs to the ROM. Each module carries its own copy of the
 runtime, whose `@(init)` and `@(fini)` procedures do not run; an exported
-`proc "c"` sets `context = runtime.default_context()` before it allocates. The
+`proc "c"` sets `context = runtime.default_context()` before it allocates. A
+build without an entry point has no default temporary arena, so the module's
+`context.temp_allocator` fails allocations; the ROM keeps the only arena. The
 module imports the heap and output symbols from the ROM: libc's `malloc`,
 `realloc`, `free`, `write`, `memcpy`, `memmove` and `memset` and libdragon's
 `debug_init_emulog`, or with `-no-crt` the `__odin_n64_*` hooks, and defines its
