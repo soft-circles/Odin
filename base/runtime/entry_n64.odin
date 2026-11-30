@@ -31,4 +31,14 @@ when !ODIN_TEST && !ODIN_NO_ENTRY_POINT {
 		run_n64_application()
 		return 0
 	}
+
+	when ODIN_NO_CRT {
+		// A -no-crt ROM's startup is the embedder's. Odin code cannot name `main`, whose link name is reserved, so
+		// the embedder's startup calls this instead; see N64_BUILD.md.
+		@(link_name="__odin_n64_main", linkage="strong", require)
+		odin_n64_main :: proc "c" () -> i32 {
+			run_n64_application()
+			return 0
+		}
+	}
 }

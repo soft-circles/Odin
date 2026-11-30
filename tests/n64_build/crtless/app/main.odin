@@ -84,14 +84,11 @@ foreign {
 	__bss_end: [0]u8
 }
 
-// The runtime's C-ABI main, which Odin reserves the name of, so the call is a template.
-@(private)
-call_main :: asm() [#volatile,
-	#clobber %v0, #clobber %v1, #clobber %a0, #clobber %a1, #clobber %a2, #clobber %a3,
-	#clobber %t0, #clobber %t1, #clobber %t2, #clobber %t3, #clobber %t4, #clobber %t5, #clobber %t6, #clobber %t7,
-	#clobber %t8, #clobber %t9, #clobber %hi, #clobber %lo] {
-	jal main
-	nop
+// The runtime's crt-less entry, which sets up the context, the heap and temp allocators, then calls this package's
+// main. Odin reserves the link name `main`, and a template naming `main` binds to this package's Odin main, which
+// expects a context pointer.
+foreign {
+	@(link_name="__odin_n64_main") runtime_c_main :: proc "c" () -> i32 ---
 }
 
 @(export, link_name="_start", link_section=".text.crtless_start")
@@ -101,7 +98,7 @@ start :: proc "c" () -> ! {
 	for p := uintptr(&__bss_start); p < uintptr(&__bss_end); p += 4 {
 		intrinsics.volatile_store((^u32)(p), 0)
 	}
-	call_main()
+	runtime_c_main()
 	odin_n64_abort()
 }
 
