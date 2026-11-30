@@ -74,6 +74,7 @@ gb_internal bool n64_prepare_build_from_context(String const &init_filename) {
 gb_internal i32 n64_package_rom_from_linker(LinkerData *linker, String const &output_filename) {
 	N64BuildRequest request = {};
 	request.settings = build_context.n64;
+	request.settings.compiler = n64_compiler_executable();
 	request.show_system_calls = build_context.show_system_calls;
 	request.keep_temp_files = build_context.keep_temp_files;
 	request.output_filename = output_filename;

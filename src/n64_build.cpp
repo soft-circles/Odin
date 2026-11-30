@@ -2,6 +2,9 @@
 #include <spawn.h>
 extern char **environ;
 #endif
+#if defined(GB_SYSTEM_OSX)
+#include <mach-o/dyld.h>
+#endif
 
 // This module's boundary is the two request/result operations below:
 // n64_prepare_build validates a complete set of parsed build settings, and
@@ -711,6 +714,9 @@ gb_internal bool n64_validate_link_inputs(N64BuildRequest const &request) {
 		}
 	}
 	for (N64Dso const &dso : request.settings.dsos) {
+		if (dso.package.len > 0) {
+			continue;
+		}
 		for (String const &source : dso.sources) {
 			if (!n64_validate_source_tools(request, source, "DSO source")) {
 				return false;
@@ -1241,8 +1247,79 @@ gb_internal bool n64_make_directories(String const &path) {
 }
 
 // ---- DSO modules ------------------------------------------------------------
+gb_internal bool n64_remove_tree(String const &path);
+
+// The running compiler's executable, which builds Odin package modules. Falls back to the odin beside ODIN_ROOT.
+gb_internal String n64_compiler_executable(void) {
+	char buffer[4096] = {};
+	isize length = 0;
+#if defined(GB_SYSTEM_OSX)
+	u32 size = gb_size_of(buffer);
+	if (_NSGetExecutablePath(buffer, &size) == 0) {
+		length = gb_strlen(buffer);
+	}
+#elif !defined(GB_SYSTEM_WINDOWS)
+	char const *links[] = {"/proc/self/exe", "/proc/curproc/exe", "/proc/curproc/file"};
+	for (char const *link : links) {
+		ssize_t n = readlink(link, buffer, gb_size_of(buffer)-1);
+		if (n > 0) {
+			length = n;
+			break;
+		}
+	}
+#endif
+	if (length > 0) {
+		return path_to_full_path(permanent_allocator(), make_string(cast(u8 *)buffer, length));
+	}
+	return n64_path_join(permanent_allocator(), odin_root_dir(), STR_LIT("odin"));
+}
+
+// Builds an Odin package module's objects into directory with a second run of this compiler: an object build with no
+// entry point and no $gp-relative data, carrying its own copy of the runtime, with the flags of this command line
+// that n64_note_dso_odin_flag kept. Appends the objects it wrote, sorted, to objects.
+gb_internal i32 n64_build_dso_package(N64BuildRequest const &request, N64Dso const &dso, String const &directory,
+                                      Array<String> *objects, char **env) {
+	gbAllocator a = permanent_allocator();
+	if (!n64_remove_tree(directory) || (mkdir(alloc_cstring(a, directory), 0755) != 0 && errno != EEXIST)) {
+		gb_printf_err("Failed to create N64 build directory %.*s: %s\n", LIT(directory), strerror(errno));
+		return 1;
+	}
+	String stem = remove_extension_from_path(remove_directory_from_path(dso.name));
+	N64Argv argv = {};
+	array_init(&argv, a);
+	n64_arg(&argv, request.settings.compiler);
+	n64_arg(&argv, "build"); n64_arg(&argv, dso.package);
+	n64_arg(&argv, "-target:n64"); n64_arg(&argv, "-build-mode:obj"); n64_arg(&argv, "-no-entry-point");
+	n64_arg(&argv, "-n64-no-small-data");
+	n64_arg(&argv, concatenate3_strings(a, STR_LIT("-out:"), n64_path_join(a, directory, stem), STR_LIT(".o")));
+	for (String const &flag : request.settings.dso_odin_flags) {
+		n64_arg(&argv, flag);
+	}
+	i32 result = n64_run_tool("dso-odin", argv, env, request.show_system_calls);
+	if (result != 0) {
+		return result;
+	}
+	Array<FileInfo> entries = {};
+	if (read_directory(directory, &entries) != ReadDirectory_None) {
+		gb_printf_err("Failed to read N64 build directory %.*s\n", LIT(directory));
+		return 1;
+	}
+	isize first = objects->count;
+	for (FileInfo const &entry : entries) {
+		if (!entry.is_dir && path_extension(entry.fullpath, false) == "o") {
+			array_add(objects, copy_string(a, entry.fullpath));
+		}
+	}
+	if (objects->count == first) {
+		gb_printf_err("The Odin build of -n64-dso module %.*s wrote no objects into %.*s\n", LIT(dso.name), LIT(directory));
+		return 1;
+	}
+	gb_sort_array(objects->data + first, objects->count - first, string_cmp);
+	return 0;
+}
+
 // Each -n64-dso module builds as n64.mk's %.dso rule does: its sources compile with N64_CFLAGS -G 0 -DN64_DSO (or
-// N64_CXXFLAGS, or N64_ASFLAGS), ld.lld links them with N64_DSOLDFLAGS, n64dso writes <name> into -n64-assets and
+// N64_CXXFLAGS, or N64_ASFLAGS), or an Odin package builds as n64_build_dso_package describes, ld.lld links them with N64_DSOLDFLAGS, n64dso writes <name> into -n64-assets and
 // n64sym writes <name>.sym beside it. ld.lld takes --omagic for GNU ld's --nmagic: both give n64dso the single load
 // segment it needs, which ld.lld's --nmagic does not. n64dso-extern then lists what the modules import, for the ROM's
 // link (-T) and for n64dso-msym.
@@ -1278,7 +1355,14 @@ gb_internal i32 n64_build_dsos(N64BuildRequest const &request, N64Intermediates 
 		}
 		Array<String> objects = {};
 		array_init(&objects, a);
+		if (dso.package.len > 0) {
+			String odin_dir = n64_path_join(a, module_dir, STR_LIT("odin"));
+			if ((result = n64_build_dso_package(request, dso, odin_dir, &objects, env)) != 0) return result;
+		}
 		for_array(source_index, dso.sources) {
+			if (dso.package.len > 0) {
+				break;
+			}
 			String source = dso.sources[source_index];
 			gbString name = gb_string_make(a, "");
 			name = gb_string_append_fmt(name, "dso%td-%td-%.*s.o", index, source_index,
