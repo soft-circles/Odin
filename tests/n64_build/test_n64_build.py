@@ -1124,16 +1124,21 @@ class N64StubPackagingTests(unittest.TestCase):
 		package.mkdir()
 		(package / "overlay.odin").write_text(
 			"package overlay\n\n"
-			"@(export, link_name=\"overlay_value\") overlay_value :: proc \"c\" () -> int { return VALUE }\n"
+			"import \"fixture:shared\"\n\n"
+			"@(export, link_name=\"overlay_value\") overlay_value :: proc \"c\" () -> int { return VALUE + shared.BASE }\n"
 			"VALUE :: #config(OVERLAY_VALUE, 0)\n",
 			encoding="utf-8",
 		)
+		shared = self.root / "collection/shared"
+		shared.mkdir(parents=True)
+		(shared / "shared.odin").write_text("package shared\n\nBASE :: 100\n", encoding="utf-8")
+		collection = f"-collection:fixture={self.root / 'collection'}"
 		output = app / "odin-dso.z64"
 		build = self.intermediates(output)
 
 		result = self.build(app, output, f"-n64-sdk:{description}", f"-n64-assets:{assets}",
 		                    f"-n64-dso:levels/overlay.dso={package}", "-define:OVERLAY_VALUE=7", "-o:speed",
-		                    "-n64-title:Odin DSO", "-keep-temp-files", "-show-system-calls")
+		                    collection, "-n64-title:Odin DSO", "-keep-temp-files", "-show-system-calls")
 
 		self.assertEqual(result.returncode, 0, result.stdout)
 		calls = self.calls()
@@ -1145,7 +1150,7 @@ class N64StubPackagingTests(unittest.TestCase):
 		odin_dir = build / "dso/0/odin"
 		child = result.stdout.split("[SYSTEM CALL] n64-dso-odin\n", 1)[1].splitlines()[0]
 		self.assertIn(f"build {package} -target:n64 -build-mode:obj -no-entry-point -n64-no-small-data "
-		              f"-out:{odin_dir / 'overlay.o'} -define:OVERLAY_VALUE=7 -o:speed", child)
+		              f"-out:{odin_dir / 'overlay.o'} -define:OVERLAY_VALUE=7 -o:speed {collection}", child)
 		self.assertNotIn("-n64-title", child)
 		dso_link = calls[0]
 		elf = build / "dso/0/overlay.elf"
@@ -1154,6 +1159,14 @@ class N64StubPackagingTests(unittest.TestCase):
 		self.assertTrue(objects, dso_link["argv"])
 		self.assertEqual(objects, sorted(str(path) for path in odin_dir.glob("*.o")))
 		self.assertEqual(calls[1]["argv"], ["-o", str(assets / "levels"), "-c", "1", str(elf)])
+
+		self.log.unlink()
+		clean = app / "odin-dso clean.z64"
+		result = self.build(app, clean, f"-n64-sdk:{description}", f"-n64-assets:{assets}",
+		                    f"-n64-dso:levels/overlay.dso={package}", collection)
+		self.assertEqual(result.returncode, 0, result.stdout)
+		self.assertNotIn("could not completely remove", result.stdout)
+		self.assertFalse(self.intermediates(clean).exists())
 
 	def write_description(self, path: Path, text: str) -> Path:
 		path.parent.mkdir(parents=True, exist_ok=True)

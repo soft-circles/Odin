@@ -1414,7 +1414,11 @@ gb_internal i32 n64_build_dsos(N64BuildRequest const &request, N64Intermediates 
 // Removes a directory of files and of directories of files.
 gb_internal bool n64_remove_tree(String const &path) {
 	Array<FileInfo> entries = {};
-	if (read_directory(path, &entries) != ReadDirectory_None) {
+	ReadDirectoryError error = read_directory(path, &entries);
+	if (error == ReadDirectory_Empty) {
+		return n64_remove_directory(path);
+	}
+	if (error != ReadDirectory_None) {
 		return errno == ENOENT || !path_is_directory(path);
 	}
 	bool clean = true;
@@ -1651,13 +1655,7 @@ gb_internal N64BuildResult n64_package_rom(N64BuildRequest request) {
 	for (String const &directory : {sym_bin, files.sym_sdk}) {
 		clean = (n64_remove_directory(directory) || errno == ENOENT) && clean;
 	}
-	Array<FileInfo> foreign_files = {};
-	if (read_directory(files.foreign, &foreign_files) == ReadDirectory_None) {
-		for (FileInfo const &file : foreign_files) {
-			clean = n64_remove_file_if_present(file.fullpath) && clean;
-		}
-		clean = n64_remove_directory(files.foreign) && clean;
-	}
+	clean = n64_remove_tree(files.foreign) && clean;
 	clean = n64_remove_tree(files.dso) && clean;
 	if (!clean || !n64_remove_directory(files.dir)) {
 		gb_printf_err("Warning: could not completely remove N64 build intermediates at %.*s\n", LIT(files.dir));
