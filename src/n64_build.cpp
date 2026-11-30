@@ -1663,6 +1663,10 @@ gb_internal N64BuildResult n64_package_rom(N64BuildRequest request) {
 	return {0, {}};
 }
 #else
+gb_internal String n64_compiler_executable(void) {
+	return {};
+}
+
 gb_internal N64BuildResult n64_package_rom(N64BuildRequest request) {
 	// ponytail: Windows hosts are rejected in n64_prepare_build; this stub only
 	// keeps the linker adapter compiling until a Windows packaging path exists.
