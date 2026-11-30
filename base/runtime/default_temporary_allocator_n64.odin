@@ -11,10 +11,7 @@ N64_TEMP_ARENA_SIZE: int : #config(N64_TEMP_ARENA_SIZE, 256 * Kilobyte)
 // default allocator uses only the fixed storage below.
 DEFAULT_TEMP_ALLOCATOR_BACKING_SIZE :: N64_TEMP_ARENA_SIZE
 
-// A build with no entry point, such as an -n64-dso module, has no default temporary arena: the arena is the
-// executable's, and a module that kept its own would carry N64_TEMP_ARENA_SIZE bytes of .bss. Its context's
-// temp_allocator then has no data and fails allocations.
-NO_DEFAULT_TEMP_ALLOCATOR :: ODIN_NO_ENTRY_POINT
+NO_DEFAULT_TEMP_ALLOCATOR :: ODIN_NO_ENTRY_POINT // see the end of this file
 
 Default_Temp_Allocator :: struct {
 	buffer: [N64_TEMP_ARENA_SIZE]byte,
@@ -256,6 +253,10 @@ default_temp_allocator :: proc(allocator: ^Default_Temp_Allocator) -> Allocator 
 	}
 }
 
+// A build with no entry point, such as an -n64-dso module, has no default temporary arena: the arena is the
+// executable's, and a module that kept its own would carry N64_TEMP_ARENA_SIZE bytes of .bss. Its context's
+// temp_allocator then has no data and fails allocations. Comments go here, below the code, because a line added
+// above it would move the source locations default ROMs embed.
 when !NO_DEFAULT_TEMP_ALLOCATOR {
 	@(fini, private)
 	_destroy_n64_temp_allocator_fini :: proc "contextless" () {
