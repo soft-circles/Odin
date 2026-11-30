@@ -1669,7 +1669,7 @@ class N64EndToEndBuildTests(unittest.TestCase):
 	def test_incompatible_generic_link_options_are_rejected(self):
 		cases = {
 			"position-independent relocation": ("-reloc-mode:pic", "require -reloc-mode:static"),
-			"custom CRT policy": ("-no-crt", "do not support -no-crt"),
+			"no entry point": ("-no-entry-point", "do not support -no-entry-point"),
 			"linker-only output": ("-print-linker-flags", "use -show-system-calls"),
 		}
 		for name, (option, diagnostic) in cases.items():

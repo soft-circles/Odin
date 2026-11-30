@@ -565,8 +565,11 @@ gb_internal bool n64_prepare_build(N64PrepareBuildRequest const &request) {
 		gb_printf_err("-target:n64 executable builds require -reloc-mode:static\n");
 		return false;
 	}
-	if (request.no_crt || request.no_entry_point) {
-		gb_printf_err("-target:n64 executable builds do not support -no-crt or -no-entry-point; the SDK description's startup objects and linker script own startup\n");
+	// -no-crt is allowed: the runtime then imports nothing from libc or libdragon and calls the embedder's hooks, and
+	// the link takes only what the SDK description names, so a description without startup, finish or
+	// system-libraries links no crt objects or C libraries.
+	if (request.no_entry_point) {
+		gb_printf_err("-target:n64 executable builds do not support -no-entry-point; the runtime's C-ABI main is the ROM's entry into Odin\n");
 		return false;
 	}
 	if (request.linker_choice != Linker_Default) {

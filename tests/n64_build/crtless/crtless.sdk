@@ -1,0 +1,9 @@
+# A crt-less SDK description: no startup, finish, libraries or system-libraries, so with -no-crt the ROM links only
+# Odin objects. Its tools are libdragon's packaging tools.
+linker-script {dir}/crtless.ld
+link-flags --gc-sections -z max-page-size=4096
+tool n64sym {sdk}/bin/n64sym
+tool n64elfcompress {sdk}/bin/n64elfcompress
+tool n64tool {sdk}/bin/n64tool
+tool ed64romconfig {sdk}/bin/ed64romconfig
+rom-files {sdk}/mips64-elf/include .version

@@ -295,7 +295,7 @@ The integrated executable pipeline also rejects these combinations:
 - static-library or dynamic-library output;
 - LTO;
 - relocation modes other than `-reloc-mode:static`;
-- `-no-crt` or `-no-entry-point`;
+- `-no-entry-point`;
 - `-linker`;
 - `-print-linker-flags` (use `-show-system-calls` instead);
 - foreign inputs other than static `.o` and `.a` files and `.c` and `.S`
