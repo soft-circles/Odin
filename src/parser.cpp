@@ -2768,6 +2768,18 @@ gb_internal Ast *parse_asm_operand(AstFile *f, bool allow_memory_operand) {
 		operand = ast_index_expr(f, operand, index, open, close);
 	}
 
+	if (allow_memory_operand && operand->kind == Ast_Ident &&
+	    (f->curr_token.kind == Token_Add || f->curr_token.kind == Token_Sub)) {
+		// `symbol + offset` or `symbol - offset`: a MIPS jump or address target with an addend, checked as such
+		Token op = advance_token(f);
+		Ast *offset = parse_asm_operand(f, false);
+		Ast *be = alloc_ast_node(f, Ast_BinaryExpr);
+		be->BinaryExpr.left = operand;
+		be->BinaryExpr.op = op;
+		be->BinaryExpr.right = offset;
+		return be;
+	}
+
 	if (allow_memory_operand && asm_operand_is_shiftable(operand)) {
 		switch (f->curr_token.kind) {
 		case Token_Mul:
