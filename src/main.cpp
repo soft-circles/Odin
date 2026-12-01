@@ -771,7 +771,10 @@ gb_internal bool n64_parse_existing_path(String const &option, String const &val
 }
 
 // The flags an Odin package -n64-dso module is built with, as written on this command line: the ones that change
-// what its code is or where its imports resolve.
+// what its code is, where its imports resolve, or which code the checker accepts, so that a module builds as it would
+// inside the main program. Left out are the flags that name the build's own outputs, target or link (-out,
+// -build-mode, -target, -subtarget, -reloc-mode, -linker, -extra-*-flags, -lto, -sanitize, -n64-*), the ones that
+// only report on or time the build, and the -internal-* debugging switches.
 gb_internal void n64_note_dso_odin_flag(BuildFlagKind kind, String const &flag) {
 	switch (kind) {
 	case BuildFlag_Collection:
@@ -781,6 +784,64 @@ gb_internal void n64_note_dso_odin_flag(BuildFlagKind kind, String const &flag) 
 	case BuildFlag_NoCRT:
 	case BuildFlag_DisableAssert:
 	case BuildFlag_NoBoundsCheck:
+	// What the code is.
+	case BuildFlag_SourceCodeLocations:
+	case BuildFlag_ObfuscateSourceCodeLocations:
+	case BuildFlag_NoTypeAssert:
+	case BuildFlag_NoDynamicLiterals:
+	case BuildFlag_DynamicLiterals:
+	case BuildFlag_NoThreadLocal:
+	case BuildFlag_NoRTTI:
+	case BuildFlag_DynamicMapCalls:
+	case BuildFlag_DefaultToNilAllocator:
+	case BuildFlag_DefaultToPanicAllocator:
+	case BuildFlag_IntegerDivisionByZero:
+	case BuildFlag_ForeignErrorProcedures:
+	case BuildFlag_Bedrock:
+	case BuildFlag_DisableNonConstantGlobals:
+	case BuildFlag_DisableInitFini:
+	case BuildFlag_LifetimeMarkers:
+	case BuildFlag_Microarch:
+	case BuildFlag_TargetFeatures:
+	case BuildFlag_StrictTargetFeatures:
+	case BuildFlag_StackProtector:
+	case BuildFlag_DisableRedZone:
+	case BuildFlag_DisableUnwind:
+	case BuildFlag_UseSingleModule:
+	case BuildFlag_UseSeparateModules:
+	// Which code the checker accepts.
+	case BuildFlag_CustomAttribute:
+	case BuildFlag_IgnoreUnknownAttributes:
+	case BuildFlag_NoEscapeAnalysis:
+	case BuildFlag_NoAtomicAnalysis:
+	case BuildFlag_Vet:
+	case BuildFlag_VetShadowing:
+	case BuildFlag_VetUnused:
+	case BuildFlag_VetUnusedImports:
+	case BuildFlag_VetUnusedVariables:
+	case BuildFlag_VetUnusedProcedures:
+	case BuildFlag_VetUsingStmt:
+	case BuildFlag_VetUsingParam:
+	case BuildFlag_VetStyle:
+	case BuildFlag_VetSemicolon:
+	case BuildFlag_VetCast:
+	case BuildFlag_VetTabs:
+	case BuildFlag_VetWhenShadowing:
+	case BuildFlag_VetNilDeref:
+	case BuildFlag_VetUninitialized:
+	case BuildFlag_VetAtomicAccess:
+	case BuildFlag_VetPackages:
+	case BuildFlag_StrictStyle:
+	case BuildFlag_StrictStylePackages:
+	case BuildFlag_DisallowDo:
+	case BuildFlag_IgnoreWarnings:
+	case BuildFlag_WarningsAsErrors:
+	// How its diagnostics read, so they match the main program's.
+	case BuildFlag_TerseErrors:
+	case BuildFlag_VerboseErrors:
+	case BuildFlag_JsonErrors:
+	case BuildFlag_ErrorPosStyle:
+	case BuildFlag_MaxErrorCount:
 		break;
 	default:
 		return;

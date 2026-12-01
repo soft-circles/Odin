@@ -59,6 +59,9 @@ def full_stages(sdk: Path, runner: str, artifacts: Path) -> list[Stage]:
     rom = str(artifacts / "runtime.z64")
     asm_rom = str(artifacts / "asm.z64")
     bit_field_rom = str(artifacts / "bit_field.z64")
+    crtless_rom = str(artifacts / "crtless.z64")
+    overlay_rom = str(artifacts / "overlay.z64")
+    overlay_assets = str(artifacts / "overlay-assets")
     return [
         Stage("check SDK files and tools", (PYTHON, "tests/o64_abi/validate_sdk.py", str(sdk)), environment=environment),
         Stage("N64 public build suite", (PYTHON, "tests/n64_build/test_n64_build.py"), environment=environment),
@@ -70,6 +73,15 @@ def full_stages(sdk: Path, runner: str, artifacts: Path) -> list[Stage]:
         Stage("asm template ROM run", (runner, "tests/n64_asm/rom.test.js", asm_rom, "--timeout", "30"), environment=environment),
         Stage("build bit_field ROM", ("./odin", "build", "tests/n64_bit_field/rom", "-target:n64", f"-out:{bit_field_rom}"), environment=environment),
         Stage("bit_field ROM run", (runner, "tests/n64_bit_field/rom.test.js", bit_field_rom, "--timeout", "30"), environment=environment),
+        Stage("build crt-less ROM", ("./odin", "build", "tests/n64_build/crtless/app", "-target:n64", "-no-crt",
+            "-n64-sdk:tests/n64_build/crtless/crtless.sdk", f"-out:{crtless_rom}"), environment=environment),
+        Stage("crt-less ROM run", (runner, "tests/n64_build/crtless/crtless.test.js", crtless_rom, "--timeout", "30"), environment=environment),
+        Stage("empty Odin overlay assets", (PYTHON, "-c", "import pathlib, shutil, sys; path = pathlib.Path(sys.argv[1]); "
+            "shutil.rmtree(path, ignore_errors=True); path.mkdir()", overlay_assets)),
+        Stage("build Odin overlay ROM", ("./odin", "build", "tests/n64_build/overlay/app", "-target:n64",
+            "-n64-sdk:tests/n64_build/overlay/overlay.sdk", f"-n64-assets:{overlay_assets}",
+            "-n64-dso:overlay.dso=tests/n64_build/overlay/overlay", f"-out:{overlay_rom}"), environment=environment),
+        Stage("Odin overlay ROM run", (runner, "tests/n64_build/overlay/overlay.test.js", overlay_rom, "--timeout", "30"), environment=environment),
     ]
 
 def run_stages(stages: list[Stage], artifacts: Path) -> int:

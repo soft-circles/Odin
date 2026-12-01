@@ -459,9 +459,17 @@ odin build . -target:n64 -n64-sdk:dso.sdk -n64-assets:filesystem \
 ```
 
 Odin builds the package with a second run of itself, with
-`-build-mode:obj -no-entry-point -n64-no-small-data` and this command's
-`-collection`, `-define`, `-o`, `-debug`, `-no-crt`, `-disable-assert` and
-`-no-bounds-check` flags, then links its objects as above. `-n64-no-small-data`
+`-build-mode:obj -no-entry-point -n64-no-small-data -ignore-unused-defineables`
+and those of this command's flags that shape the module's code or what the
+checker accepts, so the module builds as it would inside the program:
+`-collection`, `-define`, `-o`, `-debug`, `-no-crt`, `-disable-assert`,
+`-no-bounds-check`, `-source-code-locations`, `-obfuscate-source-code-locations`,
+the `-vet` flags, `-strict-style`, `-disallow-do`, `-warnings-as-errors`,
+`-ignore-warnings`, `-use-single-module` and the others that
+`n64_note_dso_odin_flag` in `src/main.cpp` lists. Flags that name this build's
+outputs, target or link, such as `-out`, `-reloc-mode` and
+`-extra-linker-flags`, stay with this build. It then links the module's objects
+as above. `-n64-no-small-data`
 is GCC's `-G 0`: the module has no `.sdata` or `.sbss` and reaches nothing
 through `$gp`, which belongs to the ROM. Each module carries its own copy of the
 runtime, whose `@(init)` and `@(fini)` procedures do not run; an exported
