@@ -582,3 +582,145 @@ print_asm_expr :: proc(b: ^strings.Builder, src: string, e: ^ast.Expr) {
 		strings.write_string(b, src[e.pos.offset:e.end.offset])
 	}
 }
+
+N64_ASM :: ODIN_ROOT + "tests/n64_asm"
+
+@test
+test_parse_n64_asm_fixtures :: proc(t: ^testing.T) {
+	// Every package under tests/n64_asm parses: the compiler's MIPS asm tests use each
+	// operand form it accepts, and their rejections are the checker's, not syntax errors.
+	files := 0
+
+	w := os.walker_create(N64_ASM)
+	defer os.walker_destroy(&w)
+
+	for info in os.walker_walk(&w) {
+		if info.type != .Directory {
+			continue
+		}
+
+		context.allocator = context.temp_allocator
+		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+
+		pkg, ok := parser.collect_package(info.fullpath)
+		if !ok || len(pkg.files) == 0 {
+			continue
+		}
+
+		p := parser.default_parser()
+		p.err = log_parse_error
+		for path, file in pkg.files {
+			parser.parse_file(&p, file)
+			testing.expectf(t, file.syntax_error_count == 0, "%v should contain zero errors", path)
+			files += 1
+		}
+	}
+
+	path, err := os.walker_error(&w)
+	testing.expectf(t, err == nil, "failed walking %v: %v", path, err)
+	testing.expect(t, files > 0, "tests/n64_asm should hold Odin files")
+}
+
+@test
+test_parse_asm_symbol_offset :: proc(t: ^testing.T) {
+	// As in the compiler (fork PR #107): `j`, `jal` and `la` take `symbol + k` and
+	// `symbol - k`, a Binary_Expr whose left side is the symbol's identifier. The checker,
+	// not the parser, requires a proc or global on the left and a constant integer on the right.
+	context.allocator = context.temp_allocator
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+
+	file := ast.File{
+		fullpath = "test.odin",
+		src = `
+package main
+
+OFFSET :: 8
+
+target: u32
+
+target_proc :: proc "c" () {}
+
+offsets :: asm() -> ! [#volatile, #noreorder, #clobber %v0, #clobber %ra] {
+	la %v0, target + 8
+	jal target_proc + 4
+	nop
+	j target_proc - 12
+	nop
+	la %v0, target + OFFSET
+	la %v0, target - (OFFSET * 2)
+	lw %v0, [%v0 + 4]
+	sll %v0, %v0 << 2
+}
+`,
+	}
+	p := parser.default_parser()
+	p.err = log_parse_error
+	testing.expect(t, parser.parse_file(&p, &file), "symbol offsets should parse")
+	testing.expect_value(t, file.syntax_error_count, 0)
+
+	template := find_template(&file, "offsets")
+	if !testing.expect(t, template != nil, "the 'offsets' template should parse") {
+		return
+	}
+	if !testing.expect_value(t, len(template.instructions), 9) {
+		return
+	}
+
+	Offset :: struct {
+		instruction: int,
+		operand:     int,
+		symbol:      string,
+		op:          tokenizer.Token_Kind,
+		offset:      string,
+	}
+	cases := [?]Offset{
+		{0, 1, "target",      .Add, "8"},
+		{1, 0, "target_proc", .Add, "4"},
+		{3, 0, "target_proc", .Sub, "12"},
+		{5, 1, "target",      .Add, "OFFSET"},
+		{6, 1, "target",      .Sub, "(OFFSET * 2)"},
+	}
+	for c in cases {
+		ins, is_ins := template.instructions[c.instruction].derived.(^ast.Asm_Instruction)
+		if !testing.expectf(t, is_ins, "statement %d is an instruction", c.instruction) {
+			continue
+		}
+		if !testing.expectf(t, c.operand < len(ins.operands), "%s has operand %d", ins.name.name, c.operand) {
+			continue
+		}
+		operand := ins.operands[c.operand]
+		be, is_binary := operand.derived.(^ast.Binary_Expr)
+		if !testing.expectf(t, is_binary, "%s operand %d is a binary expression, got %T", ins.name.name, c.operand, operand.derived) {
+			continue
+		}
+		testing.expect_value(t, ident_name(be.left), c.symbol)
+		testing.expect_value(t, be.op.kind, c.op)
+		testing.expect_value(t, file.src[be.right.pos.offset:be.right.end.offset], c.offset)
+		testing.expect_value(t, file.src[be.pos.offset:be.end.offset],
+		                     fmt.tprintf("%s %s %s", c.symbol, be.op.text, c.offset))
+	}
+
+	// The printed body has the source's tokens.
+	expect_same_tokens(t, print_asm_body(file.src, template.instructions),
+	                   file.src[template.instructions[0].pos.offset:template.end.offset-1])
+}
+
+@test
+test_parse_asm_register_offset_is_rejected :: proc(t: ^testing.T) {
+	// As in the compiler: only an identifier takes `+ k` outside a memory operand, so
+	// `%t0 + 8` (a register) and `table[1] + 4` (an index) are syntax errors.
+	context.allocator = context.temp_allocator
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+
+	sources := [?]string{
+		"package main\nt :: asm() -> ! [#volatile] { la %v0, %t0 + 8 }\n",
+		"package main\nt :: asm() -> ! [#volatile] { j table[1] + 4 }\n",
+	}
+	for src in sources {
+		file := ast.File{fullpath = "test.odin", src = src}
+		p := parser.default_parser()
+		p.err = proc(pos: tokenizer.Pos, format: string, args: ..any) {}
+		parser.parse_file(&p, &file)
+		testing.expectf(t, file.syntax_error_count > 0, "%q should not parse", src)
+	}
+}

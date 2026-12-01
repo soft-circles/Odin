@@ -574,10 +574,15 @@ tools such as Odin64's verify checks parse every source file with it:
 `ast.Asm_Unroll` is `#unroll for`, a memory operand is upstream's flat term
 list (`ast.Asm_Memory_Term`, from odin-lang/Odin 654b3a889, which core:odin had
 not followed), `%t0 << 2` is an operand, a register's end includes its accessor
-(`%v01.q0`), and `{%a %b}` is a syntax error. All but `#unroll for` are worth
-upstreaming. `tests/core/odin/test_asm_templates.odin` parses every file in
-[tests/rsp_templates](tests/rsp_templates) with it; when the compiler's
-template syntax changes, mirror it there.
+(`%v01.q0`), `{%a %b}` is a syntax error, and an identifier followed by `+` or
+`-` is a MIPS `symbol ± offset` operand (`ast.Binary_Expr`, fork PR #107). All
+but `#unroll for` and `symbol ± offset` are worth upstreaming.
+`tests/core/odin/test_asm_templates.odin` parses every file in
+[tests/rsp_templates](tests/rsp_templates) and [tests/n64_asm](tests/n64_asm)
+with it, so a fixture that uses new template syntax fails there until the
+library follows; when the compiler's template syntax changes
+(`parse_asm_operand` and its callers in `src/parser.cpp`), mirror it in
+`core/odin/parser/parser.odin` in the same PR.
 
 Most of the expansion's size is its rejections, each with a test in
 [tests/rsp_templates/bad](tests/rsp_templates/bad), and the child walk;
