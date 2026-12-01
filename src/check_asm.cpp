@@ -519,6 +519,9 @@ gb_internal AsmOperandKind determine_asm_operand_kind(Operand const *operand) {
 	case_end;
 
 	case_ast_node(be, BinaryExpr, expr);
+		if (be->op.kind == Token_Add || be->op.kind == Token_Sub) {
+			return AsmOperand_Symbol; // `symbol ± offset`, which the checker admits only so
+		}
 		return AsmOperand_RegisterShift;
 	case_end;
 
@@ -3865,6 +3868,45 @@ gb_internal void check_asm_instruction_operand(AsmCtx *asm_ctx, CheckerContext *
 	case_end;
 
 	case_ast_node(be, BinaryExpr, expr);
+		if (be->op.kind == Token_Add || be->op.kind == Token_Sub) {
+			// `symbol ± offset`: a MIPS jump or address target the linker resolves with an addend
+			if (ate->arch != AsmTemplateArch_Target || asm_check_arch() != TargetArch_mips32be) {
+				error(be->op, "Only a MIPS template names 'symbol %.*s offset'", LIT(be->op.string));
+				return;
+			}
+			Operand sym = {};
+			Operand offset = {};
+			check_asm_instruction_operand(asm_ctx, ctx, entity, &sym,    be->left,  false);
+			check_asm_instruction_operand(asm_ctx, ctx, entity, &offset, be->right, false);
+			if (sym.mode == Addressing_Invalid || offset.mode == Addressing_Invalid) {
+				return;
+			}
+			if (be->left->kind != Ast_Ident || !asm_entity_is_symbol(entity_of_node(be->left))) {
+				gbString str = expr_to_string(be->left);
+				error(be->left, "The left side of '%.*s' in an asm operand must be a proc or global variable, got %s",
+				      LIT(be->op.string), str);
+				gb_string_free(str);
+				return;
+			}
+			if (offset.mode != Addressing_Constant || offset.value.kind != ExactValue_Integer) {
+				gbString str = expr_to_string(be->right);
+				error(be->right, "The offset of a symbol in an asm operand must be a constant integer, got %s", str);
+				gb_string_free(str);
+				return;
+			}
+			i32 needed = 0;
+			AsmMismatch mismatch = AsmMismatch_None;
+			if (!check_asm_immediate_value_fits(offset.value, 32, &needed, &mismatch)) {
+				gbString str = exact_value_to_string(offset.value);
+				error(be->right, "The offset of a symbol in an asm operand must fit in a signed 32-bit value, got %s", str);
+				gb_string_free(str);
+				return;
+			}
+			operand->expr = expr;
+			operand->mode = Addressing_Value;
+			operand->type = sym.type;
+			return;
+		}
 		switch (be->op.kind) {
 		case Token_Shl:
 		case Token_Shr:

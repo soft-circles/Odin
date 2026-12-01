@@ -129,7 +129,7 @@ output narrower than 64 bits that a 64-bit instruction writes, such as `ld`,
 | Memory | `[base]`, `[base + disp]` or `[base - disp]`, where `base` is a GPR. |
 | Label | `.name`, a label defined in the same template. |
 | Jump target | A label, or a symbol (below). The slot of `j` and `jal`. |
-| Symbol | A proc, a package-level variable or a `foreign` proc or variable, named as an identifier. The source of `la`. |
+| Symbol | A proc, a package-level variable or a `foreign` proc or variable, named as an identifier, optionally `+` or `-` a constant integer offset. The source of `la`. |
 
 The 32-bit GPR slots are those of `add`, `addu`, `sub`, `subu`, `addi`,
 `addiu`, `negu`, `sll`, `srl`, `sra`, `sllv`, `srlv`, `srav`, `mult`, `multu`,
@@ -151,6 +151,22 @@ for `j` and `jal`, `R_MIPS_HI16`/`R_MIPS_LO16` for `la` (`lui` + `addiu`), and
 template runs, so an exception vector can name its handler. A polymorphic proc
 is rejected, and a branch cannot target a symbol. The template's use keeps the
 symbol in the build. Only MIPS templates name symbols.
+
+`j`, `jal` and `la` also take `symbol + offset` or `symbol - offset`, where the
+offset is a constant integer (a literal or a named constant) that fits in 32
+signed bits. The assembler writes it as the relocation's addend, in place in the
+instruction, since the target's objects use REL relocations: `jal f + 4` is
+`R_MIPS_26` against `f` with 4 in the instruction's target field. `la r, v + 8`
+is `R_MIPS_HI16`/`R_MIPS_LO16` against `v` with `%hi(8)` and `%lo(8)`. A
+register parameter or a template label is not a symbol and takes no offset;
+neither does `[%gp + sym]`. A jump with an offset is still a jump: under
+`#noreorder`, `jal f` followed directly by `j g + 8` is rejected, because a jump
+in a delay slot is UNPREDICTABLE on the VR4300; put a `nop` between them.
+
+Outside templates, a package-level variable initialized to a proc's address plus
+a constant, such as `rawptr(uintptr(rawptr(f)) + 4)`, is relocated data:
+`R_MIPS_32` against `f` with the constant as its addend, not a runtime
+initializer.
 
 ```odin
 handler :: proc "c" () { ... }

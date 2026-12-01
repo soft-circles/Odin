@@ -159,8 +159,8 @@ def require_o64_objects(test):
 # Parsing
 # --------------------------------------------------------------------------
 
-def elf32be_symbols(path):
-    """Map each defined FUNC symbol in a big-endian ELF32 relocatable to (offset, words)."""
+def elf32be_symbols(path, symbol_type=2):
+    """Map each defined FUNC (or `symbol_type`) symbol in a big-endian ELF32 relocatable to (offset, words)."""
     data = Path(path).read_bytes()
     assert data[:4] == b"\x7fELF" and data[4] == 1 and data[5] == 2, "expected ELF32 big-endian"
     shoff, = struct.unpack_from(">I", data, 0x20)
@@ -175,7 +175,7 @@ def elf32be_symbols(path):
             continue
         for i in range(sh[5] // 16):
             st_name, value, size, info, _, shndx = struct.unpack_from(">IIIBBH", data, sh[4] + i*16)
-            if info & 0xF != 2 or shndx == 0 or shndx >= shnum:  # STT_FUNC, defined
+            if info & 0xF != symbol_type or shndx == 0 or shndx >= shnum:  # STT_FUNC by default, defined
                 continue
             text = sections[shndx][4] + value
             functions[name(sh[6], st_name)] = (value, struct.unpack_from(f">{size // 4}I", data, text))
@@ -965,7 +965,7 @@ class Traps(unittest.TestCase):
 
     NOREORDER = ("noreorder_filled", "noreorder_likely", "noreorder_jump_slot", "noreorder_at_scratch",
                  "noreorder_mult_in_slot", "noreorder_mflo_in_slot", "noreorder_li_in_slot",
-                 "noreorder_li_min_in_slot", "symbol_operands", "exception_handler")
+                 "noreorder_li_min_in_slot", "symbol_operands", "symbol_offsets", "exception_handler")
 
     def test_noreorder_slots_assemble_as_written(self):
         # #noreorder: the instruction after a branch is its delay slot, exactly as
@@ -1086,6 +1086,31 @@ class Traps(unittest.TestCase):
                                           ("R_MIPS_GPREL16", "symbol_word"), ("R_MIPS_GPREL16", "symbol_word"),
                                           ("R_MIPS_26", "symbol_foreign_proc")])
 
+    def test_symbol_operands_take_a_constant_offset_as_the_relocation_addend(self):
+        # libdragon's dl_test_relocs.S: `la`, `jal` and `j` name `symbol ± constant`, and the object carries
+        # R_MIPS_HI16/LO16 and R_MIPS_26 whose in-place addends are the offsets; a global set to a proc's address
+        # plus a constant is R_MIPS_32 data with that addend.
+        self.assertEqual(calls_in(build_ir("regress")[1], "symbol_offsets"),
+                         [(True, r"\09.set noreorder\0A\09.set noat\0A\09la $$8, $0+8\0A\09jal $1+4\0A\09nop "
+                                 r"\0A\09j $0-12\0A\09nop \0A\09.set at\0A\09.set reorder",
+                           "s,s,~{$8},~{$31},~{memory},~{$1}")])
+        require_o64_objects(self)
+        for target in TARGETS:
+            with self.subTest(target=target):
+                obj = build_object("regress", target)
+                self.assertEqual(elf32be_relocations(obj, "symbol_offsets"),
+                                 [("R_MIPS_HI16", "symbol_only_from_asm"), ("R_MIPS_LO16", "symbol_only_from_asm"),
+                                  ("R_MIPS_26", "symbol_foreign_proc"), ("R_MIPS_26", "symbol_only_from_asm")])
+                words = object_functions("regress", target)["symbol_offsets"]
+                lui = next(i for i, w in enumerate(words) if w >> 26 == 0x0F)
+                hi, lo, jal, _, j = words[lui:lui + 5]
+                self.assertEqual(((hi & 0xFFFF) << 16) + (lo & 0xFFFF), 8)   # lui/addiu: %hi/%lo(sym + 8)
+                self.assertEqual((jal >> 26, (jal & 0x3FFFFFF) << 2), (0x03, 4))
+                self.assertEqual((j >> 26, (j & 0x3FFFFFF) << 2), (0x02, -12 & 0xFFFFFFF))
+                self.assertEqual(elf32be_relocations(obj, "symbol_offset_word"), [("R_MIPS_32", "symbol_only_from_asm")])
+                _, (word,) = elf32be_symbols(obj, symbol_type=1)["symbol_offset_word"]
+                self.assertEqual(word, 4)
+
     def test_foreign_declaration_shares_its_definition(self):
         # link_names/ foreign-declares shared_word and shared_proc, which exporter/ defines and exports; in one
         # module the second LLVM value of a name used to be renamed (shared_word.1), leaving the name undefined.
@@ -1178,6 +1203,12 @@ CHECK_ERRORS = {
     "symbol_memory_neg":   "A MIPS memory operand names a symbol only as '[%gp + symbol]'",
     "symbol_memory_proc":  "A MIPS memory operand names a variable, not the proc 'symbol_target_proc'",
     "symbol_polymorphic":  "A polymorphic proc 'symbol_target_poly' cannot be named within an 'asm' template",
+    "symbol_offset_param": "The offset of a symbol in an asm operand must be a constant integer, got a",
+    "symbol_offset_left":  "The left side of '+' in an asm operand must be a proc or global variable, got a",
+    "symbol_offset_wide":  "The offset of a symbol in an asm operand must fit in a signed 32-bit value, got 4294967296",
+    "symbol_offset_branch": "'beq' operand-2 has an invalid kind, expected a label operand",
+    # A jump in a jump's delay slot stays UNPREDICTABLE with an offset: libdragon's back-to-back jal/j needs a nop here.
+    "symbol_jump_in_call_slot": "'j' cannot sit in the delay slot of 'jal': a branch or jump in a delay slot is UNPREDICTABLE on the VR4300",
     "symbol_la_slot":      "'la' cannot fill the delay slot of 'jal' in a #noreorder template: 'la' assembles to two instructions ('lui' + 'addiu')",
     "numeric_branch":      "'beq' operand-2 has an invalid kind, expected a label operand",
     "undeclared_label":    "Undeclared asm label '.nowhere'",

@@ -2590,6 +2590,18 @@ struct lbAsmGenerate_mips : lbAsmGenerate {
 		case_ast_node(mem_op, AsmMemoryOperand, op);
 			this->write_memory_operand(op_number, mem_op, flags);
 		case_end;
+		case_ast_node(be, BinaryExpr, op);
+			// `symbol ± offset`, which the checker admits only with a constant integer offset: the assembler
+			// writes the symbol's relocation with the offset as its addend
+			i32 *sym = map_get(&this->symbol_numbers, entity_of_node(be->left));
+			GB_ASSERT_MSG(sym != nullptr && be->right->tav.mode == Addressing_Constant,
+			              "asm: a MIPS 'symbol %.*s offset' operand must name a symbol and a constant", LIT(be->op.string));
+			i64 offset = exact_value_to_i64(be->right->tav.value());
+			if (be->op.kind == Token_Sub) {
+				offset = -offset;
+			}
+			asm_string = gb_string_append_fmt(asm_string, offset < 0 ? "$%d%lld" : "$%d+%lld", *sym, cast(long long)offset);
+		case_end;
 		case_ast_node(label, AsmLabelDecl, op);
 			this->write_label(&label->name->Ident);
 		case_end;

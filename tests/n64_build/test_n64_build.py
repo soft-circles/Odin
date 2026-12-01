@@ -978,7 +978,9 @@ class N64StubPackagingTests(unittest.TestCase):
 			 f"-T{self.sdk / 'mips64-elf/lib/dso.ld'}", f"-Map={build / 'dso/0/overlay.map'}", "-o", str(elf),
 			 str(foreign / "dso0-0-overlay.o"), str(foreign / "dso0-1-overlay_asm.o")],
 		)
-		self.assertEqual(n64dso["argv"], ["-o", str(assets / "levels"), "-c", "1", str(elf)])
+		# n64dso stores its ELF argument in the module, so it gets a path below the intermediates, which it runs in.
+		self.assertEqual(n64dso["argv"], ["-o", str(assets / "levels"), "-c", "1", "dso/0/overlay.elf"])
+		self.assertEqual(Path(n64dso["cwd"]).resolve(), build.resolve())
 		self.assertEqual(dso_sym["argv"], ["--all", str(elf), str(assets / "levels/overlay.dso.sym")])
 		self.assertEqual(dso_sym["env"].get("N64_INST"), "n64sym")
 		externs = build / "odin-n64.externs"
@@ -1063,7 +1065,7 @@ class N64StubPackagingTests(unittest.TestCase):
 		self.assertEqual([call["argv"][call["argv"].index("-o") + 1] for call in links],
 		                 [str(build / "dso/0/overlay.elf"), str(build / "dso/1/overlay.elf")])
 		self.assertEqual([call["argv"][-1] for call in calls if call["tool"] == "n64dso"],
-		                 [str(build / "dso/0/overlay.elf"), str(build / "dso/1/overlay.elf")])
+		                 ["dso/0/overlay.elf", "dso/1/overlay.elf"])
 		extern = next(call for call in calls if call["tool"] == "n64dso-extern")
 		self.assertEqual(extern["argv"], ["-o", str(build / "odin-n64.externs"), str(assets / "a/overlay.dso"), str(assets / "b/overlay.dso")])
 
@@ -1150,7 +1152,7 @@ class N64StubPackagingTests(unittest.TestCase):
 		odin_dir = build / "dso/0/odin"
 		child = result.stdout.split("[SYSTEM CALL] n64-dso-odin\n", 1)[1].splitlines()[0]
 		self.assertIn(f"build {package} -target:n64 -build-mode:obj -no-entry-point -n64-no-small-data "
-		              f"-out:{odin_dir / 'overlay.o'} -define:OVERLAY_VALUE=7 -o:speed {collection}", child)
+		              f"-ignore-unused-defineables -out:{odin_dir / 'overlay.o'} -define:OVERLAY_VALUE=7 -o:speed {collection}", child)
 		self.assertNotIn("-n64-title", child)
 		dso_link = calls[0]
 		elf = build / "dso/0/overlay.elf"
@@ -1158,7 +1160,7 @@ class N64StubPackagingTests(unittest.TestCase):
 		# -o:speed builds one module, so one object; other modes write one per package file group, all linked.
 		self.assertTrue(objects, dso_link["argv"])
 		self.assertEqual(objects, sorted(str(path) for path in odin_dir.glob("*.o")))
-		self.assertEqual(calls[1]["argv"], ["-o", str(assets / "levels"), "-c", "1", str(elf)])
+		self.assertEqual(calls[1]["argv"], ["-o", str(assets / "levels"), "-c", "1", "dso/0/overlay.elf"])
 
 		self.log.unlink()
 		clean = app / "odin-dso clean.z64"
@@ -1167,6 +1169,69 @@ class N64StubPackagingTests(unittest.TestCase):
 		self.assertEqual(result.returncode, 0, result.stdout)
 		self.assertNotIn("could not completely remove", result.stdout)
 		self.assertFalse(self.intermediates(clean).exists())
+
+	def create_odin_dso_package(self, app: Path, source: str) -> Path:
+		package = app / "overlay pkg"
+		package.mkdir()
+		(package / "overlay.odin").write_text(source, encoding="utf-8")
+		return package
+
+	def test_an_odin_package_dso_module_takes_the_source_code_locations_of_the_main_program(self):
+		# A ROM must be byte-identical wherever its checkout lives, so -source-code-locations:filename must reach the
+		# module's own build: without it, the module's #location and its runtime copy's assertions hold full paths.
+		description = self.dso_sdk_description()
+		app, assets = self.create_dso_app()
+		package = self.create_odin_dso_package(app, (
+			"package overlay\n\n"
+			"@(export, link_name=\"overlay_where\")\n"
+			"overlay_where :: proc \"c\" () -> cstring {\n"
+			"\treturn cstring(raw_data(#location().file_path))\n"
+			"}\n"
+		))
+
+		def object_bytes(output: Path, *arguments: str) -> bytes:
+			result = self.build(app, output, f"-n64-sdk:{description}", f"-n64-assets:{assets}",
+			                    f"-n64-dso:overlay.dso={package}", "-keep-temp-files", "-show-system-calls", *arguments)
+			self.assertEqual(result.returncode, 0, result.stdout)
+			child = result.stdout.split("[SYSTEM CALL] n64-dso-odin\n", 1)[1].splitlines()[0]
+			for argument in arguments:
+				self.assertIn(argument, child)
+			objects = sorted((self.intermediates(output) / "dso/0/odin").glob("*.o"))
+			self.assertTrue(objects)
+			return b"".join(path.read_bytes() for path in objects)
+
+		full = object_bytes(app / "full.z64")
+		self.assertIn(str(package / "overlay.odin").encode(), full)
+		filename = object_bytes(app / "filename.z64", "-source-code-locations:filename")
+		self.assertIn(b"overlay.odin", filename)
+		for path in (self.root, ODIN_ROOT):
+			self.assertNotIn(str(path).encode(), filename, path)
+
+	def test_an_odin_package_dso_module_is_vetted_as_the_main_program_is(self):
+		description = self.dso_sdk_description()
+		app, assets = self.create_dso_app()
+		package = self.create_odin_dso_package(app, (
+			"package overlay\n\n"
+			"@(export, link_name=\"overlay_value\")\n"
+			"overlay_value :: proc \"c\" () -> int {\n"
+			"\tunused := 1\n"
+			"\treturn 2\n"
+			"}\n"
+		))
+		common = (f"-n64-sdk:{description}", f"-n64-assets:{assets}", f"-n64-dso:overlay.dso={package}")
+
+		result = self.build(app, app / "lax.z64", *common)
+		self.assertEqual(result.returncode, 0, result.stdout)
+
+		self.log.unlink()
+		vet = ("-vet", "-strict-style", "-vet-tabs", "-disallow-do", "-warnings-as-errors")
+		result = self.build(app, app / "vetted.z64", *common, *vet, "-show-system-calls")
+		self.assertNotEqual(result.returncode, 0, result.stdout)
+		child = result.stdout.split("[SYSTEM CALL] n64-dso-odin\n", 1)[1].splitlines()[0]
+		self.assertIn(" " + " ".join(vet), child)
+		self.assertIn("overlay.odin", result.stdout)
+		self.assertIn("'unused' declared but not used", result.stdout)
+		self.assertEqual(self.calls(), [])
 
 	def write_description(self, path: Path, text: str) -> Path:
 		path.parent.mkdir(parents=True, exist_ok=True)

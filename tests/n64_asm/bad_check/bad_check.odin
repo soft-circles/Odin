@@ -74,6 +74,11 @@ symbol_memory_label :: asm() -> (r: u32) { .l: lw r, [%gp + .l] }
 symbol_memory_neg   :: asm() -> (r: u32) { lw r, [%gp - symbol_target_word] }
 symbol_memory_proc  :: asm() -> (r: u32) { lw r, [%gp + symbol_target_proc] }
 symbol_polymorphic  :: asm() -> ! [#volatile] { j symbol_target_poly }
+symbol_offset_param :: asm(a: u32) -> ! [#volatile] { j symbol_target_proc + a }
+symbol_offset_left  :: asm(a: u32) -> ! [#volatile] { j a + 4 }
+symbol_offset_wide  :: asm() -> ! [#volatile] { j symbol_target_proc + 0x1_0000_0000 }
+symbol_offset_branch :: asm() [#volatile] { beq %zero, %zero, symbol_target_proc + 4 }
+symbol_jump_in_call_slot :: asm() -> ! [#volatile, #noreorder, #clobber %ra] { jal symbol_target_proc; j symbol_target_proc + 8 }
 symbol_la_slot      :: asm() [#volatile, #noreorder, #clobber %t0, #clobber %ra] { jal symbol_target_proc; la %t0, symbol_target_word }
 numeric_branch      :: asm(a: u32, b: u32) -> (r: u32) { move r, a; beq a, b, 8 }
 undeclared_label    :: asm(a: u32) -> ! { b .nowhere }

@@ -1291,6 +1291,9 @@ gb_internal i32 n64_build_dso_package(N64BuildRequest const &request, N64Dso con
 	n64_arg(&argv, "build"); n64_arg(&argv, dso.package);
 	n64_arg(&argv, "-target:n64"); n64_arg(&argv, "-build-mode:obj"); n64_arg(&argv, "-no-entry-point");
 	n64_arg(&argv, "-n64-no-small-data");
+	// Every -define reaches this build, so one that only the main program reads must not warn here, nor fail this
+	// build under a forwarded -warnings-as-errors.
+	n64_arg(&argv, "-ignore-unused-defineables");
 	n64_arg(&argv, concatenate3_strings(a, STR_LIT("-out:"), n64_path_join(a, directory, stem), STR_LIT(".o")));
 	for (String const &flag : request.settings.dso_odin_flags) {
 		n64_arg(&argv, flag);
@@ -1391,8 +1394,13 @@ gb_internal i32 n64_build_dsos(N64BuildRequest const &request, N64Intermediates 
 		}
 		array_init(&argv, a);
 		n64_arg(&argv, request.sdk.tools[N64Step_n64dso].value);
-		n64_arg(&argv, "-o"); n64_arg(&argv, output_dir); n64_arg(&argv, "-c"); n64_arg(&argv, "1"); n64_arg(&argv, elf);
-		if ((result = n64_run_tool("n64dso", argv, env, show)) != 0) return result;
+		// n64dso stores the ELF path it is given in the module (src_elf_path), so it runs in the intermediates
+		// directory and gets the path below it: the module is then the same wherever the build lives.
+		String relative_elf = n64_path_join(a, n64_path_join(a, STR_LIT("dso"), make_string_c(numbered)),
+		                                    concatenate_strings(a, stem, STR_LIT(".elf")));
+		n64_arg(&argv, "-o"); n64_arg(&argv, output_dir); n64_arg(&argv, "-c"); n64_arg(&argv, "1");
+		n64_arg(&argv, relative_elf);
+		if ((result = n64_run_tool("n64dso", argv, env, show, false, alloc_cstring(a, files.dir))) != 0) return result;
 
 		array_init(&argv, a);
 		n64_arg(&argv, request.sdk.tools[N64Step_n64sym].value); n64_arg(&argv, "--all");

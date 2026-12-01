@@ -259,6 +259,26 @@ symbol_body :: asm() -> ! [#volatile, #noreorder, #clobber %t0, #clobber %t1, #c
 	symbol_body()
 }
 
+// Symbol operands with an offset, as libdragon's dl_test_relocs.S writes them: the assembler writes the offset as the
+// relocation's addend, in place in the instruction (REL).
+SYMBOL_OFFSET :: 8
+
+symbol_offset_body :: asm() -> ! [#volatile, #noreorder, #clobber %t0, #clobber %ra, #clobber memory] {
+	la %t0, symbol_only_from_asm + SYMBOL_OFFSET
+	jal symbol_foreign_proc + 4
+	nop
+	j symbol_only_from_asm - 12
+	nop
+}
+
+@(export) symbol_offsets :: proc "naked" () {
+	symbol_offset_body()
+}
+
+// A global holding a proc's address plus a constant is relocated data, R_MIPS_32 with the constant as its addend,
+// not a runtime initializer.
+@(export) symbol_offset_word := rawptr(uintptr(rawptr(symbol_only_from_asm)) + 4)
+
 // An exception handler: #preserve lets it read the interrupted %ra, %hi and %lo, all 64 bits, and restore them before
 // eret, which returns to code that may read any register, so neither the saves nor the restores are reported.
 exception_body :: asm() -> ! [#volatile, #noreorder, #preserve %ra, #preserve %hi, #preserve %lo, #clobber %t0, #clobber memory] {
