@@ -44,6 +44,7 @@ def quick_stages(artifacts: Path = Path("/artifacts")) -> list[Stage]:
         Stage("RSP asm templates", (PYTHON, "tests/rsp_templates/test_rsp_templates.py"), environment=environment),
         Stage("asm template ROM probe", ("./odin", "check", "tests/n64_asm/rom", "-target:n64", "-vet", "-warnings-as-errors")),
         Stage("bit_field ROM probe", ("./odin", "check", "tests/n64_bit_field/rom", "-target:n64", "-vet", "-warnings-as-errors")),
+        Stage("core:math acos/asin ROM probe", ("./odin", "check", "tests/n64_math_acos/rom", "-target:n64", "-vet", "-warnings-as-errors")),
         Stage("standalone runtime probe", ("./odin", "check", "tests/n64_runtime", "-target:n64", "-vet", "-warnings-as-errors")),
         Stage("runtime probe code generation", ("./odin", "build", "tests/n64_runtime", "-target:n64", "-build-mode:obj", f"-out:{runtime_objects}")),
         Stage("core:mem target check", ("./odin", "check", "tests/n64_core_mem", "-target:n64", "-no-entry-point", "-vet", "-warnings-as-errors")),
@@ -59,6 +60,7 @@ def full_stages(sdk: Path, runner: str, artifacts: Path) -> list[Stage]:
     rom = str(artifacts / "runtime.z64")
     asm_rom = str(artifacts / "asm.z64")
     bit_field_rom = str(artifacts / "bit_field.z64")
+    math_acos_rom = str(artifacts / "math_acos.z64")
     crtless_rom = str(artifacts / "crtless.z64")
     overlay_rom = str(artifacts / "overlay.z64")
     overlay_assets = str(artifacts / "overlay-assets")
@@ -73,6 +75,8 @@ def full_stages(sdk: Path, runner: str, artifacts: Path) -> list[Stage]:
         Stage("asm template ROM run", (runner, "tests/n64_asm/rom.test.js", asm_rom, "--timeout", "30"), environment=environment),
         Stage("build bit_field ROM", ("./odin", "build", "tests/n64_bit_field/rom", "-target:n64", f"-out:{bit_field_rom}"), environment=environment),
         Stage("bit_field ROM run", (runner, "tests/n64_bit_field/rom.test.js", bit_field_rom, "--timeout", "30"), environment=environment),
+        Stage("build core:math acos/asin ROM", ("./odin", "build", "tests/n64_math_acos/rom", "-target:n64", f"-out:{math_acos_rom}"), environment=environment),
+        Stage("core:math acos/asin ROM run", (runner, "tests/n64_math_acos/rom.test.js", math_acos_rom, "--timeout", "30"), environment=environment),
         Stage("build crt-less ROM", ("./odin", "build", "tests/n64_build/crtless/app", "-target:n64", "-no-crt",
             "-n64-sdk:tests/n64_build/crtless/crtless.sdk", f"-out:{crtless_rom}"), environment=environment),
         Stage("crt-less ROM run", (runner, "tests/n64_build/crtless/crtless.test.js", crtless_rom, "--timeout", "30"), environment=environment),

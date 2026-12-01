@@ -660,7 +660,8 @@ python3 tests/n64_validate.py quick
 
 The compiler-only full suite additionally exercises public ROM builds,
 O64 interop, the [standalone runtime probe](tests/n64_runtime), the
-[CPU asm template ROM](tests/n64_asm/rom) and the [bit_field ROM](tests/n64_bit_field):
+[CPU asm template ROM](tests/n64_asm/rom), the [bit_field ROM](tests/n64_bit_field) and the
+[`core:math` acos/asin ROM](tests/n64_math_acos):
 
 ```sh
 N64_INST=/absolute/sdk ARES_TEST=/absolute/ares-test python3 tests/n64_validate.py full

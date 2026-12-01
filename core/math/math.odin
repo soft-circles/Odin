@@ -1858,12 +1858,13 @@ asin_f64 :: proc "contextless" (x: f64) -> f64 {
 
 	x := x
 	z, r, s: f64
-	dwords := transmute([2]u32)x
-	hx := dwords[1]
+	// Split the bits by value, not by memory position, so the high word is right on big-endian targets too.
+	bits := transmute(u64)x
+	hx := u32(bits >> 32)
 	ix := hx & 0x7fffffff
 	/* |x| >= 1 or nan */
 	if ix >= 0x3ff00000 {
-		lx := dwords[0]
+		lx := u32(bits)
 		if (ix-0x3ff00000 | lx) == 0 {
 			/* asin(1) = +-pi/2 with inexact */
 			return x*pio2_hi + 1e-120
@@ -1970,12 +1971,13 @@ acos_f64 :: proc "contextless" (x: f64) -> f64 {
 	}
 
 	z, w, s, c, df: f64
-	dwords := transmute([2]u32)x
-	hx := dwords[1]
+	// Split the bits by value, not by memory position, so the high word is right on big-endian targets too.
+	bits := transmute(u64)x
+	hx := u32(bits >> 32)
 	ix := hx & 0x7fffffff
 	/* |x| >= 1 or nan */
 	if ix >= 0x3ff00000 {
-		lx := dwords[0]
+		lx := u32(bits)
 
 		if (ix-0x3ff00000 | lx) == 0 {
 			/* acos(1)=0, acos(-1)=pi */
