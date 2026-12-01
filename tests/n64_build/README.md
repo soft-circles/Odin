@@ -61,3 +61,10 @@ need not hold, and that a non-executable one is rejected.
 The [canonical option table](../../N64_BUILD.md#rom-configuration-options) and
 [maintainer intermediates contract](../../N64_MAINTAINERS.md#intermediates-and-cleanup-guarantees)
 own the behavior exercised here.
+The `-n64-dso` tests check that an Odin package module's second compiler run
+gets the parent's code and vet flags: with `-source-code-locations:filename` its
+objects hold no absolute path, and under `-vet -warnings-as-errors` a vet
+violation in the module fails the build before anything links. `n64dso` runs in
+the intermediates directory with the module ELF's relative path, because it
+stores that path in the module. The full layer of `tests/n64_validate.py` also
+builds and runs the [crtless](crtless) and [overlay](overlay) ROM fixtures.

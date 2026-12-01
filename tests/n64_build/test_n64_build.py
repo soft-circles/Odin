@@ -978,7 +978,9 @@ class N64StubPackagingTests(unittest.TestCase):
 			 f"-T{self.sdk / 'mips64-elf/lib/dso.ld'}", f"-Map={build / 'dso/0/overlay.map'}", "-o", str(elf),
 			 str(foreign / "dso0-0-overlay.o"), str(foreign / "dso0-1-overlay_asm.o")],
 		)
-		self.assertEqual(n64dso["argv"], ["-o", str(assets / "levels"), "-c", "1", str(elf)])
+		# n64dso stores its ELF argument in the module, so it gets a path below the intermediates, which it runs in.
+		self.assertEqual(n64dso["argv"], ["-o", str(assets / "levels"), "-c", "1", "dso/0/overlay.elf"])
+		self.assertEqual(Path(n64dso["cwd"]).resolve(), build.resolve())
 		self.assertEqual(dso_sym["argv"], ["--all", str(elf), str(assets / "levels/overlay.dso.sym")])
 		self.assertEqual(dso_sym["env"].get("N64_INST"), "n64sym")
 		externs = build / "odin-n64.externs"
@@ -1063,7 +1065,7 @@ class N64StubPackagingTests(unittest.TestCase):
 		self.assertEqual([call["argv"][call["argv"].index("-o") + 1] for call in links],
 		                 [str(build / "dso/0/overlay.elf"), str(build / "dso/1/overlay.elf")])
 		self.assertEqual([call["argv"][-1] for call in calls if call["tool"] == "n64dso"],
-		                 [str(build / "dso/0/overlay.elf"), str(build / "dso/1/overlay.elf")])
+		                 ["dso/0/overlay.elf", "dso/1/overlay.elf"])
 		extern = next(call for call in calls if call["tool"] == "n64dso-extern")
 		self.assertEqual(extern["argv"], ["-o", str(build / "odin-n64.externs"), str(assets / "a/overlay.dso"), str(assets / "b/overlay.dso")])
 
@@ -1158,7 +1160,7 @@ class N64StubPackagingTests(unittest.TestCase):
 		# -o:speed builds one module, so one object; other modes write one per package file group, all linked.
 		self.assertTrue(objects, dso_link["argv"])
 		self.assertEqual(objects, sorted(str(path) for path in odin_dir.glob("*.o")))
-		self.assertEqual(calls[1]["argv"], ["-o", str(assets / "levels"), "-c", "1", str(elf)])
+		self.assertEqual(calls[1]["argv"], ["-o", str(assets / "levels"), "-c", "1", "dso/0/overlay.elf"])
 
 		self.log.unlink()
 		clean = app / "odin-dso clean.z64"
