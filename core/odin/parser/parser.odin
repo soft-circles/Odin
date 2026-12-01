@@ -4265,6 +4265,22 @@ parse_asm_operand :: proc(p: ^Parser, allow_memory_operand: bool) -> ^ast.Expr {
 		operand = ie
 	}
 
+	// `symbol + offset` or `symbol - offset`: a MIPS jump or address target with an addend
+	// (`jal f + 4`, `la %v0, g - 8`), as in the compiler's parser. The checker requires a
+	// proc or global on the left and a constant integer on the right.
+	if allow_memory_operand && operand != nil &&
+	   (p.curr_tok.kind == .Add || p.curr_tok.kind == .Sub) {
+		if _, is_ident := operand.derived_expr.(^ast.Ident); is_ident {
+			op := advance_token(p)
+			offset := parse_asm_operand(p, false)
+			be := ast.new(ast.Binary_Expr, operand.pos, offset.end if offset != nil else end_pos(op))
+			be.left  = operand
+			be.op    = op
+			be.right = offset
+			return be
+		}
+	}
+
 	// `%t0 << 2` and `x * 4` as an operand, as in the compiler's parser
 	shiftable := false
 	if operand != nil {
