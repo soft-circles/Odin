@@ -67,4 +67,6 @@ objects hold no absolute path, and under `-vet -warnings-as-errors` a vet
 violation in the module fails the build before anything links. `n64dso` runs in
 the intermediates directory with the module ELF's relative path, because it
 stores that path in the module. The full layer of `tests/n64_validate.py` also
-builds and runs the [crtless](crtless) and [overlay](overlay) ROM fixtures.
+builds and runs the [crtless](crtless) and [overlay](overlay) ROM fixtures,
+the crtless one both with the runtime's `mem*` procedures and with
+`-define:ODIN_N64_EMBEDDER_MEM=true`, which takes the app's.

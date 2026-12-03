@@ -1,5 +1,8 @@
 package runtime
 
+// With -no-crt on N64, true leaves memcpy, memmove, memset, bzero and memcmp to the embedder; see N64_BUILD.md.
+ODIN_N64_EMBEDDER_MEM :: ODIN_OS == .N64 && #config(ODIN_N64_EMBEDDER_MEM, false)
+
 when ODIN_NO_CRT && ODIN_OS == .Windows {
 	foreign import lib "system:NtDll.lib"
 	
@@ -24,6 +27,21 @@ when ODIN_NO_CRT && ODIN_OS == .Windows {
 	memcpy :: proc "c" (dst, src: rawptr, len: int) -> rawptr {
 		RtlMoveMemory(dst, src, len)
 		return dst
+	}
+} else when ODIN_NO_CRT && ODIN_OS == .N64 && ODIN_N64_EMBEDDER_MEM {
+	// The embedder defines memcpy, memmove, memset, bzero and memcmp; see N64_BUILD.md. Nothing here takes one of
+	// their link names, so the embedder's may be "naked" procs.
+	@(default_calling_convention="none")
+	foreign _ {
+		@(link_name="llvm.memset.p0.i32")
+		_llvm_memset :: proc(dst: rawptr, val: byte, len: int, #const is_volatile: bool) ---
+	}
+
+	memset :: proc "c" (ptr: rawptr, val: i32, #any_int len: int) -> rawptr {
+		if ptr != nil && len != 0 {
+			_llvm_memset(ptr, byte(val), len, false)
+		}
+		return ptr
 	}
 } else when ODIN_NO_CRT || (ODIN_OS != .Orca && (ODIN_ARCH == .wasm32 || ODIN_ARCH == .wasm64p32)) {
 	// NOTE: on wasm, calls to these procs are generated (by LLVM) with type `i32` instead of `int`.

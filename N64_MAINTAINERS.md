@@ -235,7 +235,9 @@ Under `ODIN_NO_CRT` the runtime imports nothing from libc or libdragon: the
 `foreign import "system:c"` and `"system:dragon"` declarations sit inside
 `when !ODIN_NO_CRT`, the heap calls `__odin_n64_heap_alloc`, `_resize` and
 `_free`, output and abort call `__odin_n64_write` and `__odin_n64_abort`,
-`os_specific_n64.odin` defines `memcmp` beside `procs.odin`'s `mem*`, and
+`os_specific_n64.odin` defines `memcmp` beside `procs.odin`'s `mem*`, unless
+`ODIN_N64_EMBEDDER_MEM` (`-define:ODIN_N64_EMBEDDER_MEM=true`) leaves all five to
+the embedder and `runtime.memset` lowers to `llvm.memset`, and
 `entry_n64.odin` also exports `__odin_n64_main` for an Odin startup, which
 cannot name `main`. Keep every change to the default path inside the
 `!ODIN_NO_CRT` branches, so that default ROMs stay byte-identical;
@@ -655,7 +657,8 @@ python3 tests/n64_validate.py quick
 
 Checks cover local documentation links, validation contracts, module
 boundaries, public options/failures, SDK-validator behavior and compilation of
-[tests/n64_runtime](tests/n64_runtime) and [tests/n64_core_mem](tests/n64_core_mem).
+[tests/n64_runtime](tests/n64_runtime), [tests/n64_core_mem](tests/n64_core_mem) and the
+[crtless](tests/n64_build/crtless) app with and without `ODIN_N64_EMBEDDER_MEM`.
 The "CPU asm templates" stage runs
 [tests/n64_asm/test_n64_asm.py](tests/n64_asm/test_n64_asm.py). With any LLVM it
 checks the LLVM IR asm strings and constraints, checker and generator

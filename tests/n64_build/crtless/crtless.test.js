@@ -12,4 +12,4 @@ const log = ares.log();
 const pass = log.indexOf("ODIN_N64_CRTLESS:HEAP_MEMCMP_WRITE:PASS");
 if (log.includes("ODIN_N64_CRTLESS:FAIL") || pass < 0 || pass > log.indexOf("ODIN_N64_CRTLESS:PANIC"))
 	throw new Error("crt-less checks failed:\n" + log);
-console.log("crtless: heap, memcmp, write and abort hooks with no crt or libc PASS");
+console.log("crtless: heap, memcmp, mem* (the runtime's or the app's), write and abort hooks with no crt or libc PASS");

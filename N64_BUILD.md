@@ -227,6 +227,35 @@ C-ABI hooks, in Odin or otherwise:
 | `__odin_n64_heap_resize` | `proc "c" (ptr: rawptr, size: int) -> rawptr` | `realloc`'s contract |
 | `__odin_n64_heap_free` | `proc "c" (ptr: rawptr)` | `free`'s contract |
 
+The runtime's `memcpy`, `memmove`, `memset`, `bzero` and `memcmp` are byte
+loops in the runtime's plain `.text`. An embedder that wants faster ones, or
+wants to choose the section they link in, builds with
+`-define:ODIN_N64_EMBEDDER_MEM=true`. The runtime then defines none of the five,
+and the embedder defines all of them with these C signatures, in Odin or
+otherwise:
+
+| Symbol | Signature |
+| --- | --- |
+| `memcpy` | `proc "c" (dst, src: rawptr, n: int) -> rawptr` |
+| `memmove` | `proc "c" (dst, src: rawptr, n: int) -> rawptr` |
+| `memset` | `proc "c" (ptr: rawptr, val: i32, n: int) -> rawptr` |
+| `bzero` | `proc "c" (ptr: rawptr, n: int)` |
+| `memcmp` | `proc "c" (a, b: rawptr, n: int) -> i32` |
+
+Without the define, an Odin procedure with one of these link names fails the
+build as a non-unique link name. LLVM turns some copy and fill loops into calls
+to `memcpy` and `memset`, but not inside a procedure with that link name, so
+an embedder's `memcpy` or `memset` written as such a loop does not call itself,
+while its `memmove` or `bzero` written as one may call its `memcpy` or
+`memset`. A `-n64-dso` module gets the define too, so it defines none of the
+five and imports them from the main ROM, which exports them as it exports the
+rest of the runtime's symbols.
+The runtime declares none of the five by its link name, so a `"naked"` export
+whose body is an `asm` template can define one. The define changes nothing
+without `-no-crt`. The crtless example below
+defines the five behind the define, and the full validation layer runs it both
+ways.
+
 The startup is the embedder's too: the description's linker script names the
 entry, which sets COP0 Status and `$gp` and zeroes `.sbss` and `.bss`, as
 libdragon's `entrypoint.S` does, then calls `__odin_n64_main`, a C-ABI
