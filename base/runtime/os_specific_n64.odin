@@ -26,16 +26,18 @@ when ODIN_NO_CRT {
 		__odin_n64_abort()
 	}
 
-	// LLVM lowers comparisons of memory to memcmp calls, which procs.odin's -no-crt definitions do not cover.
-	@(link_name="memcmp", linkage="strong", require)
-	memcmp :: proc "c" (a, b: rawptr, n: int) -> i32 {
-		x, y := ([^]byte)(a), ([^]byte)(b)
-		for i := 0; i < n; i += 1 {
-			if x[i] != y[i] {
-				return i32(x[i]) - i32(y[i])
+	when !ODIN_N64_EMBEDDER_MEM {
+		// LLVM lowers comparisons of memory to memcmp calls, which procs.odin's -no-crt definitions do not cover.
+		@(link_name="memcmp", linkage="strong", require)
+		memcmp :: proc "c" (a, b: rawptr, n: int) -> i32 {
+			x, y := ([^]byte)(a), ([^]byte)(b)
+			for i := 0; i < n; i += 1 {
+				if x[i] != y[i] {
+					return i32(x[i]) - i32(y[i])
+				}
 			}
+			return 0
 		}
-		return 0
 	}
 } else {
 	foreign import libc "system:c"

@@ -117,7 +117,7 @@ main :: proc() {
 	for n in numbers {
 		total += n
 	}
-	if total == 4950 && compare(a, b) {
+	if total == 4950 && compare(a, b) && check_embedder_mem() {
 		runtime.print_string("ODIN_N64_CRTLESS:HEAP_MEMCMP_WRITE:PASS\n")
 	} else {
 		runtime.print_string("ODIN_N64_CRTLESS:FAIL\n")
