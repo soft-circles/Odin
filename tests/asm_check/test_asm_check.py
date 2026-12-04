@@ -127,40 +127,17 @@ def template_lines(path):
     return lines
 
 
-def input_write(mnemonic, name, output="r"):
-    return (f"'{mnemonic}' writes the input parameter '{name}'; the compiler assumes an input keeps "
-            f"its value. Tie it to an output ('{name} -> {output}') or copy it to a scratch register first")
-
-
-def literal_input_write(mnemonic, reg, name):
-    return (f"'{mnemonic}' writes %{reg}, which holds the input '{name}'; the compiler assumes an input "
-            f"keeps its value, so tie '{name}' to an output or copy it into a scratch register before writing")
-
-
 # Checker rejections in bad/<arch>.odin: template name -> message (verbatim prefix).
 BAD = {
     "linux_amd64": ("amd64.odin", {
-        "write_input":         input_write("add", "a"),
-        "write_pinned_input":  input_write("add", "a"),
-        "write_input_literal": literal_input_write("add", "r12", "a"),
-        "write_input_view":    ("'mov' writes 'ab', a view of the input parameter 'a'; the compiler assumes an "
-                                "input keeps its value. Tie it to an output ('a -> r') or copy it to a scratch "
-                                "register first"),
-        "zero_input":          input_write("xor", "a"),
-        "write_input_no_out":  input_write("add", "a", "<output>"),
         "register_typo":       "Unknown register for this target platform: %rbxx",
     }),
     "linux_arm64": ("arm64.odin", {
-        "write_input":         input_write("add", "a"),
-        "write_input_literal": literal_input_write("add", "x9", "a"),
-        "post_index_input":    input_write("ldr", "p"),
         "failed_operand":      "Unknown register for this target platform: %bogus",
         "output_pin_sp":       ("'asm' output 'r' is pinned to a register '%sp' which cannot be an output; "
                                 "copy it into the output in the body instead"),
     }),
     "linux_riscv64": ("riscv64.odin", {
-        "write_input":         input_write("addi", "a"),
-        "write_input_literal": literal_input_write("addi", "t1", "a"),
         "mv_three_operands":   "The asm instruction 'mv' expects 2 operands, got 3",
     }),
 }

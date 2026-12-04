@@ -20,3 +20,14 @@ tied_pin  :: asm(a: u64) -> (r: u64) [a -> r = %rcx] { add %rcx, 1 }
 @(export) amd64_sign_hi      :: proc "contextless" (a: i64) -> i64 { return sign_hi(a) }
 @(export) amd64_pinned_out   :: proc "contextless" (a: u64) -> u64 { return pinned_out(a) }
 @(export) amd64_inputs       :: proc "contextless" (a: u64) -> u64 { return tied_add(a) + tied_out(a) + scratch(a) + tied_pin(a) }
+
+// Writing an untied input, by name, through a view or through its pinned register, ties it to a discarded output.
+write_input         :: asm(a: u64) -> (r: u64) { add a, 1; mov r, a }
+write_pinned_input  :: asm(a: u64) -> (r: u64) [a = %rcx] { add a, 1; mov r, a }
+write_input_literal :: asm(a: u64) -> (r: u64) [a = %r12] { add %r12, 1; mov r, %r12 }
+write_input_view    :: asm(a: u64) -> (r: u64) [ab: u32 = a] { mov ab, 1; mov r, a }
+zero_input          :: asm(a: u64) -> (r: u64) { xor a, a; mov r, a }
+
+@(export) amd64_input_writes :: proc "contextless" (a: u64) -> u64 {
+	return write_input(a) + write_pinned_input(a) + write_input_literal(a) + write_input_view(a) + zero_input(a)
+}

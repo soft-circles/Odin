@@ -18,3 +18,9 @@ scratch  :: asm(a: u64) -> (r: u64) [s: u64] { addi s, a, 1; mv r, s }
 @(export) riscv64_do_nothing  :: proc "contextless" () { do_nothing() }
 @(export) riscv64_copy_via_t0 :: proc "contextless" (a: u64) -> u64 { return copy_via_t0(a) }
 @(export) riscv64_inputs      :: proc "contextless" (a: u64) -> u64 { return tied_add(a) + scratch(a) }
+
+// Writing an untied input, by name or through its pinned register, ties it to a discarded output.
+write_input         :: asm(a: u64) -> (r: u64) { addi a, a, 1; mv r, a }
+write_input_literal :: asm(a: u64) -> (r: u64) [a = %t1] { addi %t1, %t1, 1; mv r, %t1 }
+
+@(export) riscv64_input_writes :: proc "contextless" (a: u64) -> u64 { return write_input(a) + write_input_literal(a) }
