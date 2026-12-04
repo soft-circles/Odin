@@ -603,7 +603,8 @@ Preserve these guarantees:
   including through a constant the template names.
 - Every parameter is pinned, to a GPR or a vector register (`#simd[8]i16`);
   a COP2 control register or accumulator slice is never a pin. Pinned inputs may
-  be written (`input_parameters_are_writable`); no write needs a `#clobber`.
+  be written, as on every table (`check_asm_mark_input_written`); no write needs
+  a `#clobber`.
 - A pinned name spelled as a register, `%colour` or `%colour.e3`, is its pinned
   register (`rsp_expand_pinned_registers`, after the `#unroll for` expansion):
   that is how a vector parameter takes a lane or VU element, which a bare name
@@ -625,7 +626,7 @@ Preserve these guarantees:
   register variable in an `#unroll for`'s bounds is reported as such.
 
 Table hooks only the RSP table has: `table_arch`, `table_pointer_bits`,
-`memory_disp_scale`, `input_parameters_are_writable`,
+`memory_disp_scale`,
 `unpinned_parameter_reason`, `register_write_reject_reason`,
 `register_accepts_flag`, `register_flag_reject_reason`,
 `register_missing_flag_reason` (a single-lane operand with no lane, reported by

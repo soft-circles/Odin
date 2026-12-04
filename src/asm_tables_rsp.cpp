@@ -862,11 +862,6 @@ struct Asm_rsp {
 		return false;
 	}
 
-	// Bodies advance their pinned input, output and count registers in place.
-	bool input_parameters_are_writable() const {
-		return true;
-	}
-
 	// Inputs arrive in the job's register convention; with no register allocator
 	// an unpinned parameter would mean nothing.
 	char const *unpinned_parameter_reason() const {
