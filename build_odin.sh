@@ -6,7 +6,10 @@ SUGGESTED_LLVM_VERSION="22"
 MINIMUM_LLVM_VERSION="18"
 REQUIRED_LLVM_TARGETS="X86 AArch64 ARM RISCV WebAssembly"
 # The MIPS O64 LLVM fork for -target:n64 builds only Mips and the host's target.
-N64_LLVM_TARGETS="Mips"
+case "$(uname -m)" in
+arm64|aarch64) N64_LLVM_TARGETS="Mips AArch64" ;;
+*)             N64_LLVM_TARGETS="Mips X86" ;;
+esac
 
 : ${CPPFLAGS=}
 : ${CXXFLAGS=}
