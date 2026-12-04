@@ -668,7 +668,6 @@ gb_internal void check_asm_cfg_analyse(AsmCtx *asm_ctx, AsmCfg *cfg, Entity *ent
 		return;
 	}
 	u16 const REG_TOP = asm_ctx->CLOBBER_REGS_NAMED;
-	u8  const full    = cast(u8)asm_check_pointer_bits();
 
 	// NOTE(bill): the identity of the meet, which every block but the entry starts from
 	AsmDefs top = {};
