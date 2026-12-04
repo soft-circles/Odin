@@ -47,6 +47,12 @@ package n64_asm_regress
 	return t(v)
 }
 
+// Writing the register an untied input is pinned to ties the input to a discarded output.
+@(export) write_untied_input :: proc "contextless" (v: u32) -> u32 {
+	t :: asm(a: u32) -> (r: u32) [a = %a0] { addu %a0, a, a; move r, a }
+	return t(v)
+}
+
 // %hi / %lo can be pinned to supply a value from outside the template.
 @(export) read_pinned_lo :: proc "contextless" (v: u32) -> u32 {
 	t :: asm(v: u32) -> (r: u32) [v = %lo] { mflo r }

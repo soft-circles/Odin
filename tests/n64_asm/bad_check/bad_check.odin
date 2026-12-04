@@ -97,7 +97,6 @@ too_few_operands    :: asm(a: u32) -> (r: u32) { addu r, a }
 
 // literal register writes and tracked reads
 literal_write       :: asm(a: u32) -> (r: u32) { addu %t0, a, a; move r, a }
-write_untied_input  :: asm(a: u32) -> (r: u32) [a = %a0] { addu %a0, a, a; move r, a }
 mflo_unproduced     :: asm() -> (r: u32) { mflo r }
 mfhi_after_mtlo     :: asm(a: u32) -> (r: u32) { mtlo a; mfhi r }
 bc1t_unproduced     :: asm(a: u32) -> (r: u32) { move r, a; bc1t .l; addiu r, r, 1; .l: }
@@ -128,7 +127,7 @@ use :: proc "contextless" (x: u32, w: u64, f: f32, d: f64, p: rawptr) {
 	_ = numeric_branch(x, x); _ = duplicate_label(x); jr_not_diverging(x)
 	_ = u64_in_gpr32_slot(w, x); _ = f32_in_gpr_slot(f, x); _ = gpr_in_fpr_slot(x, f); _ = f64_in_single_slot(d, f)
 	_ = f32_in_double_slot(f, d); _ = f64_in_word_slot(d); _ = too_many_operands(x, x); _ = too_few_operands(x)
-	_ = literal_write(x); _ = write_untied_input(x); _ = mflo_unproduced(); _ = mfhi_after_mtlo(x); _ = bc1t_unproduced(x)
+	_ = literal_write(x); _ = mflo_unproduced(); _ = mfhi_after_mtlo(x); _ = bc1t_unproduced(x)
 	_ = output_pin_zero(x); _ = output_pin_k0(x); _ = output_pin_gp(x); _ = output_pin_sp(x); _ = f32_pinned_to_gpr(f)
 	undeclared_label(x)
 }

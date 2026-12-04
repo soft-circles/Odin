@@ -917,6 +917,8 @@ class Traps(unittest.TestCase):
         ir = build_ir("regress")[1]
         self.assertNotRegex(ir, r"\{\$(?!(\d+|f\d+|fcc\d+)\})[^}]*\}")
         self.assertEqual(calls_in(ir, "literal_read_of_pinned"), [(False, r"\09addu $0, $$5, $$5", "=r,{$5},~{$1}")])
+        # An untied input whose register the body writes is tied to a discarded output.
+        self.assertEqual(calls_in(ir, "write_untied_input"), [(False, r"\09addu $$4, $2, $2\0A\09move $1, $2", "=&{$4},=&r,0,~{$1}")])
         # mflo/mfhi as the last instruction gets the HI/LO hazard padding after it.
         self.assertEqual(calls_in(ir, "read_pinned_lo"), [(False, r"\09mflo $0\0A\09nop\0A\09nop", "=r,{lo},~{$1}")])
         self.assertEqual(calls_in(ir, "read_pinned_hi"), [(False, r"\09mfhi $0\0A\09nop\0A\09nop", "=r,{hi},~{$1}")])
@@ -1223,9 +1225,8 @@ CHECK_ERRORS = {
     "too_many_operands":   "The asm instruction 'addu' expects 3 operands, got 4",
     "too_few_operands":    "The asm instruction 'addu' expects 3 operands, got 2",
     "literal_write":       "'addu' writes %t0, which is not pinned to an output or scratch parameter; add '#clobber %t0' so the compiler does not keep a live value in it",
-    "write_untied_input":  "'addu' writes %a0, which holds the input 'a'; the compiler assumes an input keeps its value, so tie 'a' to an output or copy it into a scratch register before writing",
-    "mflo_unproduced":     "'mflo' implicitly reads %lo, but nothing in this template produces a value for it on all paths reaching here; pin an input to %lo, or write %lo first",
-    "mfhi_after_mtlo":     "'mfhi' implicitly reads %hi, but nothing in this template produces a value for it on all paths reaching here; pin an input to %hi, or write %hi first",
+    "mflo_unproduced":     "'mflo' implicitly reads %lo, but nothing in this template produces a value for it on all paths reaching here; pin an input to %lo, write %lo first, or add '#preserve %lo' if this template saves and restores it",
+    "mfhi_after_mtlo":     "'mfhi' implicitly reads %hi, but nothing in this template produces a value for it on all paths reaching here; pin an input to %hi, write %hi first, or add '#preserve %hi' if this template saves and restores it",
     # No hint to pin an input: %fcc0 cannot be pinned.
     "bc1t_unproduced":     "'bc1t' implicitly reads %fcc0, but nothing in this template produces a value for it on all paths reaching here; write %fcc0 first",
     "output_pin_zero":     "'asm' output 'r' is pinned to a register '%zero' which cannot be an output; copy it into the output in the body instead",
@@ -1398,10 +1399,11 @@ ext4 :: asm(a: u32) -> (r: u32) [a = %a0, r = %v0] { ext r, a, 0, 4 }
         # asm>...") and recorded by lb_llvm_diagnostic_handler. The build must fail
         # rather than write an object without the template, as it used to. Reproduced
         # with a MIPS IV `movz` the build enables but the caller turns off, which the
-        # checker allows.
+        # checker allows. A procedure's features start from the build's, so it turns off
+        # mips4_32 too: +mips4 implies it, and -mips4 alone would leave movz enabled.
         directory = snippet('''
 pick :: asm(a: u64, b: u64, c: u64) -> (r: u64) { move r, a; movz r, b, c }
-@(export, enable_target_feature="-mips4") use :: proc "contextless" (a, b, c: u64) -> u64 { return pick(a, b, c) }
+@(export, enable_target_feature="-mips4,-mips4_32") use :: proc "contextless" (a, b, c: u64) -> u64 { return pick(a, b, c) }
 ''', "llvm-asm-error")
         code, output = run_odin("build", directory, "-target:n64", "-build-mode:obj", *OBJ_FLAGS,
                                 "-target-features:mips4", f"-out:{directory / 'out.o'}")
