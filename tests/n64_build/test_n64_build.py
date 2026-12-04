@@ -1401,9 +1401,12 @@ class N64StubPackagingTests(unittest.TestCase):
 		options = (f"-n64-assets:{assets}", "-n64-save-type:sram256k")
 
 		built_in = self.build(app, app / "rom.z64", *options)
-		# Compiled object names carry a per-build hash.
+		# Compiled objects go in a per-build temporary directory, under names with a per-build hash.
+		def normalized(word):
+			word = re.sub(r"([/\\])odin-[A-Za-z0-9-]+([/\\])", r"\1odin-tmp\2", word)
+			return re.sub(r"-[0-9a-f]+\.o$", ".o", word)
 		def commands():
-			return [(call["program"], [re.sub(r"-[0-9a-f]+\.o$", ".o", word) for word in call["argv"]]) for call in self.calls()]
+			return [(call["program"], [normalized(word) for word in call["argv"]]) for call in self.calls()]
 		built_in_calls = commands()
 		self.log.unlink()
 		from_guide = self.build(app, app / "rom.z64", f"-n64-sdk:{description}", *options)

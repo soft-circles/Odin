@@ -45,7 +45,7 @@ class RspArtifactTests(unittest.TestCase):
         self.assertIn(b"jr $31", first)
         self.assertIn(b"#line 4 ", first)
         self.assertIn(b"#line 5 ", first)
-        self.assertIn(str(self.source.resolve()).encode(), first)
+        self.assertIn(os.path.abspath(self.source).encode(), first)  # spelled as given, symlinks kept
         self.assertEqual(self.build().returncode, 0)
         self.assertEqual(self.output.read_bytes(), first)
         self.assertEqual(sorted(p.name for p in self.path.iterdir()), ["command.odin", "rsp_command.S"])
