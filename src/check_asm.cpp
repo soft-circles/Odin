@@ -502,7 +502,8 @@ gb_internal AsmOperandKind determine_asm_operand_kind(Operand const *operand) {
 			return AsmOperand_Immediate;
 		}
 		Entity *e = entity_of_node(expr);
-		if (e != nullptr && (e->kind == Entity_Procedure || e->kind == Entity_ProcGroup)) {
+		// MIPS names a procedure as a symbol (asm_entity_is_symbol), which jumps, calls and `la` take alike
+		if (e != nullptr && (e->kind == Entity_Procedure || e->kind == Entity_ProcGroup) && asm_check_arch() != TargetArch_mips32be) {
 			return AsmOperand_Label; // NOTE(bill): a procedure named in the body is called directly like a label
 		}
 		if (e != nullptr && e->kind == Entity_Variable && (e->flags & EntityFlag_PolyConst) != 0) {
