@@ -1189,7 +1189,7 @@ gb_internal void check_asm_call_facts(AsmCtx *asm_ctx, Entity *tmpl_entity, AsmI
 	facts->gen_regs  |= asm_ctx->CLOBBER_REGS_NAMED;
 	facts->gen_flags  = cast(u16)~cast(u16)0;
 
-	u8 full = cast(u8)(build_context.metrics.ptr_size*8);
+	u8 full = cast(u8)asm_check_pointer_bits();
 	for (i32 idx = 0; idx < ASM_WIDTH_REG_COUNT; idx++) {
 		if ((asm_ctx->CLOBBER_REGS_NAMED & (1u << idx)) != 0) {
 			facts->gen_reg_w.e[idx] = full;
@@ -1257,7 +1257,7 @@ gb_internal bool check_asm_operand_size_class(AsmCtx *asm_ctx, Entity *tmpl_enti
 
 	// e.g. `ldr r, #post [p + 8]` fills only a post-indexed slot, and `ldr r, [p + 8]` none.
 	// Other targets have no writeback, and report #pre/#post on their own.
-	if (build_context.metrics.arch == TargetArch_arm64 && asm_operand_writeback(operand) != asm_slot_writeback(asm_ctx, slot)) {
+	if (asm_check_arch() == TargetArch_arm64 && asm_operand_writeback(operand) != asm_slot_writeback(asm_ctx, slot)) {
 		fit->mismatch = AsmMismatch_Writeback;
 		return false;
 	}
@@ -3687,7 +3687,7 @@ gb_internal void check_asm_mem_scale(CheckerContext *ctx, Operand *scale, Token 
 		error(op, "Unknown/unhandled scaling operator '%.*s'", LIT(op.string));
 		break;
 	}
-	if (op.kind == Token_Shr && build_context.metrics.arch != TargetArch_arm64) {
+	if (op.kind == Token_Shr && asm_check_arch() != TargetArch_arm64) {
 		error(op, "The target platform does not support '%.*s' for shifting scale parameters in memory operands", LIT(op.string));
 	}
 	add_type_and_value(ctx, scale->expr, scale->mode, scale->type, scale->value);
@@ -3721,7 +3721,7 @@ gb_internal void check_asm_mem_displacement(Operand *disp, bool has_register, Ar
 		defer (gb_string_free(vs));
 		if (!check_asm_immediate_value_fits(disp->value, 32, &needed, &m)) {
 			error(expr, "A memory displacement must fit in a signed 32-bit value, got %s (needs %d bits)", vs, cast(int)needed);
-		} else if (build_context.metrics.arch == TargetArch_riscv64) {
+		} else if (asm_check_arch() == TargetArch_riscv64) {
 			i64 v = exact_value_to_i64(disp->value);
 			if (v < -2048 || v > 2047) {
 				error(expr, "A RISC-V memory displacement must be from -2048 to 2047, got %s", vs);
@@ -4153,12 +4153,12 @@ gb_internal void check_asm_instruction_operand(AsmCtx *asm_ctx, CheckerContext *
 			}
 		}
 
-		if (build_context.metrics.arch == TargetArch_arm64 && class_ok && base.expr == nullptr && label_node == nullptr) {
+		if (asm_check_arch() == TargetArch_arm64 && class_ok && base.expr == nullptr && label_node == nullptr) {
 			// NOTE(bill): AArch64 has no absolute addressing. Base register 31 is sp, not xzr.
 			error(expr, "An AArch64 memory operand needs a base register");
 		} else if (mem_op->kind != AsmMemoryOperand_Default) {
 			// NOTE(bill): a writeback moves the base register by a constant offset, e.g. `[x1, #8]!` or `[x1], #8`
-			if (build_context.metrics.arch != TargetArch_arm64) {
+			if (asm_check_arch() != TargetArch_arm64) {
 				error(expr, "#pre/#post asm memory operands are not supported by the target platform");
 			} else if (base.expr == nullptr || index.expr != nullptr || label_node != nullptr) {
 				error(expr, "A #%s memory operand takes only a base register and a constant offset", asm_writeback_names[mem_op->kind]);
