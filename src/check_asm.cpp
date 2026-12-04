@@ -4824,6 +4824,7 @@ gb_internal void check_asm_template_body(AsmCtx *asm_ctx, CheckerContext *ctx, E
 				cfg.saw_any_instructions = true;
 				previous_prefix = 0;
 				previous_prefix_instr = nullptr;
+				break;
 			} else if (res == CheckMnemomic_Prefix) {
 				if (instr->operands.count != 0) {
 					error(instr->name, "A prefix must not have any operands, and be separate from the instruction it is prefixing");
