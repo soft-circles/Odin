@@ -35,6 +35,7 @@ def quick_stages(artifacts: Path = Path("/artifacts")) -> list[Stage]:
         Stage("SDK validator unit tests", (PYTHON, "tests/o64_abi/test_validate_sdk.py")),
         Stage("pointer sign extension at -o:speed", (PYTHON, "tests/n64_pointer_sext/test_pointer_sext.py"), environment=environment),
         Stage("large aggregate arguments", (PYTHON, "tests/n64_large_aggregate/test_large_aggregate.py"), environment=environment),
+        Stage("parameters passed by value", (PYTHON, "tests/n64_by_value_params/test_by_value_params.py"), environment=environment),
         Stage("matrix multiply-add lowering", (PYTHON, "tests/n64_mul_add/test_mul_add.py"), environment=environment),
         Stage("float min/max lowering", (PYTHON, "tests/n64_float_min_max/test_float_min_max.py"), environment=environment),
         Stage("small data through $gp", (PYTHON, "tests/n64_gp_small_data/test_gp_small_data.py"), environment=environment),
@@ -47,6 +48,7 @@ def quick_stages(artifacts: Path = Path("/artifacts")) -> list[Stage]:
         Stage("asm template ROM probe", ("./odin", "check", "tests/n64_asm/rom", "-target:n64", "-vet", "-warnings-as-errors")),
         Stage("bit_field ROM probe", ("./odin", "check", "tests/n64_bit_field/rom", "-target:n64", "-vet", "-warnings-as-errors")),
         Stage("core:math acos/asin ROM probe", ("./odin", "check", "tests/n64_math_acos/rom", "-target:n64", "-vet", "-warnings-as-errors")),
+        Stage("by-value parameter ROM probe", ("./odin", "check", "tests/n64_by_value_params/rom", "-target:n64", "-vet", "-warnings-as-errors")),
         Stage("standalone runtime probe", ("./odin", "check", "tests/n64_runtime", "-target:n64", "-vet", "-warnings-as-errors")),
         Stage("runtime probe code generation", ("./odin", "build", "tests/n64_runtime", "-target:n64", "-build-mode:obj", f"-out:{runtime_objects}")),
         Stage("core:mem target check", ("./odin", "check", "tests/n64_core_mem", "-target:n64", "-no-entry-point", "-vet", "-warnings-as-errors")),
@@ -68,6 +70,8 @@ def full_stages(sdk: Path, runner: str, artifacts: Path) -> list[Stage]:
     asm_rom = str(artifacts / "asm.z64")
     bit_field_rom = str(artifacts / "bit_field.z64")
     math_acos_rom = str(artifacts / "math_acos.z64")
+    by_value_rom = str(artifacts / "by_value_params.z64")
+    by_value_speed_rom = str(artifacts / "by_value_params-speed.z64")
     crtless_rom = str(artifacts / "crtless.z64")
     crtless_mem_rom = str(artifacts / "crtless-mem.z64")
     overlay_rom = str(artifacts / "overlay.z64")
@@ -85,6 +89,12 @@ def full_stages(sdk: Path, runner: str, artifacts: Path) -> list[Stage]:
         Stage("bit_field ROM run", (runner, "tests/n64_bit_field/rom.test.js", bit_field_rom, "--timeout", "30"), environment=environment),
         Stage("build core:math acos/asin ROM", ("./odin", "build", "tests/n64_math_acos/rom", "-target:n64", f"-out:{math_acos_rom}"), environment=environment),
         Stage("core:math acos/asin ROM run", (runner, "tests/n64_math_acos/rom.test.js", math_acos_rom, "--timeout", "30"), environment=environment),
+        Stage("build by-value parameter ROM", ("./odin", "build", "tests/n64_by_value_params/rom", "-target:n64", f"-out:{by_value_rom}"), environment=environment),
+        Stage("by-value parameter ROM run", (runner, "tests/n64_by_value_params/rom.test.js", by_value_rom, "--timeout", "30"), environment=environment),
+        Stage("build by-value parameter ROM at -o:speed", ("./odin", "build", "tests/n64_by_value_params/rom", "-target:n64", "-o:speed",
+            f"-out:{by_value_speed_rom}"), environment=environment),
+        Stage("by-value parameter ROM run at -o:speed", (runner, "tests/n64_by_value_params/rom.test.js", by_value_speed_rom, "--timeout", "30"),
+            environment=environment),
         Stage("build crt-less ROM", ("./odin", "build", "tests/n64_build/crtless/app", "-target:n64", "-no-crt",
             "-n64-sdk:tests/n64_build/crtless/crtless.sdk", f"-out:{crtless_rom}"), environment=environment),
         Stage("crt-less ROM run", (runner, "tests/n64_build/crtless/crtless.test.js", crtless_rom, "--timeout", "30"), environment=environment),

@@ -3519,7 +3519,7 @@ namespace lbAbiMipsO64 {
 		// first-class aggregate of `size/8` integers costs LLVM's MIPS instruction selection
 		// super-linear time and memory: a 70 KB struct hung it.
 		if (size > REGISTER_ARGUMENT_BYTES) {
-			// Odin parameters are immutable, so an Odin procedure takes a pointer to the caller's value.
+			// An Odin procedure takes a pointer: to the caller's value, or to a copy when the call could change it.
 			if (is_calling_convention_odin(calling_convention)) {
 				return lb_arg_type_indirect(type, nullptr);
 			}

@@ -13,8 +13,9 @@ and gigabytes, and a 32 KB one hit a register scavenger fatal error.
 
 A struct wider than the four argument registers now goes indirect:
 
-- an Odin procedure takes a pointer to the caller's value, as on the other
-  targets, since Odin parameters are immutable;
+- an Odin procedure takes a pointer, as on the other targets, to the caller's
+  value or to a copy the caller makes when the call could change the value (see
+  [n64_by_value_params](../n64_by_value_params));
 - a C procedure gets it `byval`, which LLVM lays out in the same registers and
   stack slots as GCC but copies with `memcpy`.
 
