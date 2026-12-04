@@ -1,5 +1,7 @@
 package n64_by_value_params_rom
 
+import "base:runtime"
+
 // Fixture-local logging only; this compiler test has no Odin64 dependency.
 foreign import dragon "system:dragon"
 @(default_calling_convention="c")
@@ -85,6 +87,7 @@ take_two_mid :: proc(mid: Mid, x: u64) -> u64 {
 }
 
 main :: proc() {
+	runtime.print_string("ODIN_N64_BY_VALUE_START\n")
 	g_mid = {}
 	check("mid parameter", #force_no_inline mid_sees_write(g_mid), 0)
 
