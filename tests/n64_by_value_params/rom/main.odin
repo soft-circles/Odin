@@ -75,6 +75,15 @@ take_two :: proc(big: Big, x: u64) -> u64 {
 	return big.words[0]*10 + x
 }
 
+mutate_mid :: proc() -> u64 {
+	g_mid.words[0] = 7
+	return 1
+}
+
+take_two_mid :: proc(mid: Mid, x: u64) -> u64 {
+	return mid.words[0]*10 + x
+}
+
 main :: proc() {
 	g_mid = {}
 	check("mid parameter", #force_no_inline mid_sees_write(g_mid), 0)
@@ -97,6 +106,10 @@ main :: proc() {
 	// Operands are read left to right: `g_big` is read before `mutate` writes it.
 	g_big = {}
 	check("evaluation order", #force_no_inline take_two(g_big, #force_no_inline mutate()), 1)
+
+	// A 24-byte struct goes in registers, and is read before `mutate_mid` writes it too.
+	g_mid = {}
+	check("evaluation order in registers", #force_no_inline take_two_mid(g_mid, #force_no_inline mutate_mid()), 1)
 
 	if failures == 0 {
 		debugf("ODIN_N64_BY_VALUE_PASS\n")

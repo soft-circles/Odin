@@ -12,6 +12,7 @@ ODIN = Path(os.environ.get("ODIN", ROOT / "odin")).resolve()
 FIXTURE = Path(__file__).parent / "fixture"
 BIG = '%"n64_by_value_params::Big"'
 G_BIG = '@"n64_by_value_params::g_big"'
+G_MID = '@"n64_by_value_params::g_mid'  # optimized builds may split it into g_mid.0, g_mid.1 and g_mid.2
 
 
 def build_ir(optimization):
@@ -62,6 +63,12 @@ class ByValueParameters(unittest.TestCase):
         copy = re.search(rf"memcpy[^\n]*{re.escape(G_BIG)}, i32 64,", order)
         self.assertIsNotNone(copy, "g_big is not copied")
         self.assertLess(copy.start(), order.index("@mutate("), "g_big is copied after mutate runs")
+
+        # A 24-byte struct is passed in registers, but is still read before a later operand writes it.
+        order_mid = function(ir, "call_evaluation_order_mid")
+        read = re.search(rf"load [^\n]*{re.escape(G_MID)}", order_mid)
+        self.assertIsNotNone(read, "g_mid is not read")
+        self.assertLess(read.start(), order_mid.index("@mutate_mid("), "g_mid is read after mutate_mid runs")
 
     def test_unoptimized(self):
         self.check("none")

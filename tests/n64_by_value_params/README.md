@@ -13,7 +13,9 @@ rule matters:
   and a copy otherwise, such as when the callee writes a global the argument is;
 - the callee's pointer is `noalias`;
 - a large operand is read where it is evaluated, so `take_two(g_big, mutate())`
-  passes `g_big` as it was before `mutate` ran.
+  passes `g_big` as it was before `mutate` ran. That holds for a 17- to 32-byte
+  struct too, which the backend treats as large but O64 passes in registers, a
+  case no other target has.
 
 The test reads the fixture's LLVM IR at `-o:none` and `-o:speed`, so it runs with
 stock LLVM too.

@@ -60,3 +60,19 @@ call_writes_global_mid :: proc "contextless" () -> u64 {
 call_evaluation_order :: proc "contextless" () -> u64 {
 	return #force_no_inline take_two(g_big, #force_no_inline mutate())
 }
+
+@(export)
+mutate_mid :: proc "contextless" () -> u64 {
+	g_mid.a = 7
+	return 1
+}
+
+@(export)
+take_two_mid :: proc "contextless" (mid: Mid, x: u64) -> u64 {
+	return mid.a + x
+}
+
+@(export)
+call_evaluation_order_mid :: proc "contextless" () -> u64 {
+	return #force_no_inline take_two_mid(g_mid, #force_no_inline mutate_mid())
+}
