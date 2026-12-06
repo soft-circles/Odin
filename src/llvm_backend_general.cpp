@@ -2246,6 +2246,28 @@ gb_internal bool lb_emit_store_writes_every_byte(lbProcedure *p, Type *type, lbV
 	);
 }
 
+gb_internal u64 lb_narrowest_leaf_size(LLVMTypeRef t) {
+	switch (LLVMGetTypeKind(t)) {
+	case LLVMStructTypeKind: {
+		u64 n = UINT64_MAX;
+		unsigned count = LLVMCountStructElementTypes(t);
+		for (unsigned i = 0; i < count; i++) {
+			n = gb_min(n, lb_narrowest_leaf_size(LLVMStructGetTypeAtIndex(t, i)));
+		}
+		return n;
+	}
+	case LLVMArrayTypeKind:
+		return LLVMGetArrayLength(t) == 0 ? UINT64_MAX : lb_narrowest_leaf_size(LLVMGetElementType(t));
+	case LLVMIntegerTypeKind:
+		return (LLVMGetIntTypeWidth(t) + 7) / 8;
+	case LLVMHalfTypeKind:   return 2;
+	case LLVMFloatTypeKind:  return 4;
+	case LLVMDoubleTypeKind: return 8;
+	default:
+		return 1;
+	}
+}
+
 gb_internal bool lb_load_of_whole_written_local(LLVMValueRef v) {
 	if (!LLVMIsALoadInst(v)) {
 		return false;
@@ -2255,7 +2277,7 @@ gb_internal bool lb_load_of_whole_written_local(LLVMValueRef v) {
 		return false;
 	}
 	if (LLVMGetAllocatedType(src) != LLVMTypeOf(v)) {
-		return true;
+		return lb_narrowest_leaf_size(LLVMTypeOf(v)) < lb_narrowest_leaf_size(LLVMGetAllocatedType(src));
 	}
 	LLVMValueRef prev = LLVMGetPreviousInstruction(v);
 	return prev != nullptr && LLVMIsACallInst(prev) && LLVMGetNumArgOperands(prev) > 0 && LLVMGetOperand(prev, 0) == src;

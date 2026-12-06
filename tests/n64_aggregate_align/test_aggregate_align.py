@@ -43,6 +43,10 @@ class AggregateAlignment(unittest.TestCase):
         self.assertIsNotNone(copy, "mul_into does not copy the product with one memcpy")
         self.assertEqual(copy.group(1), "8", "the copy's destination lost its alignment")
 
+    def test_a_whole_written_aggregate_of_narrow_fields_is_stored_in_wide_words(self):
+        stores = re.findall(r"^\s*store (\S+) ", function(self.ir, "write_particles"), re.M)
+        self.assertEqual(stores, ["i64"] * 3, "the 24-byte element is not stored as three 64-bit words")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
