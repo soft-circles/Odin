@@ -11,4 +11,4 @@ if (!ares.waitLog("ODIN_N64_OVERLAY:", 10))
 const log = ares.log();
 if (!log.includes("ODIN_N64_OVERLAY:PASS"))
 	throw new Error("the Odin overlay failed:\n" + log);
-console.log("overlay: an Odin package -n64-dso module loads and runs through dlopen PASS");
+console.log("overlay: an Odin package -n64-dso module loads and runs through the test's DSO loader PASS");

@@ -107,7 +107,7 @@ def full_stages(sdk: Path, runner: str, artifacts: Path) -> list[Stage]:
             "--timeout", "30"), environment=environment),
         Stage("empty Odin overlay assets", (PYTHON, "-c", "import pathlib, shutil, sys; path = pathlib.Path(sys.argv[1]); "
             "shutil.rmtree(path, ignore_errors=True); path.mkdir()", overlay_assets)),
-        Stage("build Odin overlay ROM", ("./odin", "build", "tests/n64_build/overlay/app", "-target:n64",
+        Stage("build Odin overlay ROM", ("./odin", "build", "tests/n64_build/overlay/app", "-target:n64", "-no-crt",
             "-n64-sdk:tests/n64_build/overlay/overlay.sdk", f"-n64-assets:{overlay_assets}",
             "-n64-dso:overlay.dso=tests/n64_build/overlay/overlay", f"-out:{overlay_rom}"), environment=environment),
         Stage("Odin overlay ROM run", (runner, "tests/n64_build/overlay/overlay.test.js", overlay_rom, "--timeout", "30"), environment=environment),

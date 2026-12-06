@@ -1,19 +1,13 @@
-# libdragon's built-in description (N64_BUILD.md) with its DSO linker script and tools, for the Odin overlay fixture.
-require {sdk}/mips64-elf/lib/libdragon.a {sdk}/mips64-elf/lib/libdragonsys.a {sdk}/mips64-elf/lib/n64.ld
-require {sdk}/mips64-elf/lib/libc.a {sdk}/mips64-elf/lib/libm.a {sdk}/mips64-elf/lib/libstdc++.a
-startup {gcc}/crti.o {gcc}/crtbegin.o
-library-dir {gcc} {sdk}/mips64-elf/lib
-libraries -ldragon -lm -ldragonsys
-linker-script n64.ld
+# The embedder's crt-less description (tests/n64_embedder/n64_embedder.sdk) with libdragon's DSO linker script and DSO
+# tools, for the Odin overlay fixture: no libdragon, newlib, libgcc or crt objects.
+linker-script {dir}/../../n64_embedder/n64_embedder.ld
 dso-linker-script {sdk}/mips64-elf/lib/dso.ld
-link-flags --gc-sections --wrap __do_global_ctors -z max-page-size=4096
-system-libraries -lstdc++ -lm -lc -lgcc
-finish {gcc}/crtend.o {gcc}/crtn.o
-sdk-library c m dragon dragonsys
+link-flags --gc-sections -z max-page-size=4096
 tool n64sym {sdk}/bin/n64sym
 tool n64elfcompress {sdk}/bin/n64elfcompress
 tool mkdfs {sdk}/bin/mkdfs
 tool n64tool {sdk}/bin/n64tool
+tool ed64romconfig {sdk}/bin/ed64romconfig
 tool n64dso {sdk}/bin/n64dso
 tool n64dso-extern {sdk}/bin/n64dso-extern
 tool n64dso-msym {sdk}/bin/n64dso-msym

@@ -508,8 +508,9 @@ build without an entry point has no default temporary arena, so the module's
 module imports the heap and output symbols from the ROM: libc's `malloc`,
 `realloc`, `free`, `write`, `memcpy`, `memmove` and `memset` and libdragon's
 `debug_init_emulog`, or with `-no-crt` the `__odin_n64_*` hooks, and defines its
-own `mem*` procedures. [tests/n64_build/overlay](tests/n64_build/overlay) loads
-one through libdragon's `dlopen`.
+own `mem*` procedures. [tests/n64_build/overlay](tests/n64_build/overlay) builds
+one with `-no-crt` and loads it through a small DragonFS reader and DSO loader of
+its own.
 
 ## Add extended metadata
 
