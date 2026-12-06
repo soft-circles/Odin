@@ -696,6 +696,9 @@ O64 interop, the [standalone runtime probe](tests/n64_runtime), the
 N64_INST=/absolute/sdk ARES_TEST=/absolute/ares-test python3 tests/n64_validate.py full
 ```
 
+Its ROMs build with `-no-crt` on [tests/n64_embedder](tests/n64_embedder), so
+the SDK needs libdragon's tools, headers, `n64.mk`, `rsp.ld` and `dso.ld` but
+not its libraries, newlib, libgcc or crt objects.
 It requires explicit tools and never builds LLVM. Cross-repository qualification,
 binding ABI checks, and canonical framebuffer goldens belong to
 [Odin64 validation](https://github.com/soft-circles/Odin64#verify).
