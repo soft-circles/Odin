@@ -2,12 +2,7 @@ package n64_by_value_params_rom
 
 import "base:runtime"
 
-// Fixture-local logging only; this compiler test has no Odin64 dependency.
-foreign import dragon "system:dragon"
-@(default_calling_convention="c")
-foreign dragon {
-	debugf :: proc(msg: cstring, #c_vararg args: ..any) ---
-}
+import embedder "../../n64_embedder"
 
 #assert(ODIN_OS == .N64)
 
@@ -34,7 +29,13 @@ failures: int
 
 check :: proc(name: cstring, got, want: u64) {
 	if got != want {
-		debugf("ODIN_N64_BY_VALUE_FAIL:%s got %lu want %lu\n", name, u32(got), u32(want))
+		embedder.log("ODIN_N64_BY_VALUE_FAIL:")
+		embedder.log(string(name))
+		embedder.log(" got ")
+		embedder.log_decimal(u64(u32(got)))
+		embedder.log(" want ")
+		embedder.log_decimal(u64(u32(want)))
+		embedder.log("\n")
 		failures += 1
 	}
 }
@@ -115,7 +116,7 @@ main :: proc() {
 	check("evaluation order in registers", #force_no_inline take_two_mid(g_mid, #force_no_inline mutate_mid()), 1)
 
 	if failures == 0 {
-		debugf("ODIN_N64_BY_VALUE_PASS\n")
+		embedder.log("ODIN_N64_BY_VALUE_PASS\n")
 	}
-	debugf("ODIN_N64_BY_VALUE_DONE\n")
+	embedder.log("ODIN_N64_BY_VALUE_DONE\n")
 }

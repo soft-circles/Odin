@@ -1,0 +1,11 @@
+# The SDK description the N64 ROM tests build with -no-crt: no startup, finish, libraries or system-libraries, so a ROM
+# links only Odin objects and the n64_embedder package. Its tools are libdragon's packaging tools.
+linker-script {dir}/n64_embedder.ld
+link-flags --gc-sections -z max-page-size=4096
+tool n64sym {sdk}/bin/n64sym
+tool n64elfcompress {sdk}/bin/n64elfcompress
+tool mkdfs {sdk}/bin/mkdfs
+tool n64tool {sdk}/bin/n64tool
+tool ed64romconfig {sdk}/bin/ed64romconfig
+tool n64metadata {sdk}/bin/n64metadata
+rom-files {sdk}/mips64-elf/include .version

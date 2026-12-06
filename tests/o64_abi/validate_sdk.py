@@ -9,18 +9,21 @@ from pathlib import Path
 
 REQUIRED_FILES = (
 	"include/n64.mk",
-	"mips64-elf/lib/libdragon.a",
-	"mips64-elf/lib/libdragonsys.a",
-	"mips64-elf/lib/n64.ld",
+	"mips64-elf/lib/dso.ld",
+	"mips64-elf/lib/rsp.ld",
 )
 
 REQUIRED_TOOLS = (
 	"bin/ed64romconfig",
+	"bin/mkdfs",
 	"bin/mips64-elf-g++",
 	"bin/mips64-elf-gcc",
 	"bin/mips64-elf-objdump",
 	"bin/mips64-elf-size",
 	"bin/mips64-elf-strip",
+	"bin/n64dso",
+	"bin/n64dso-extern",
+	"bin/n64dso-msym",
 	"bin/n64elfcompress",
 	"bin/n64sym",
 	"bin/n64tool",

@@ -3,7 +3,11 @@
 These tests exercise the compiler and ROM behavior used by the Odin N64 work.
 `interop/Makefile` runs `validate_sdk.py` before compiling either object to
 check required SDK files and executable tools. It accepts different SDK
-revisions and local changes without version metadata or recipe hashes.
+revisions and local changes without version metadata or recipe hashes. The
+interop ROM links its objects with its own `start.S` and
+[n64_embedder.ld](../n64_embedder/n64_embedder.ld) and logs through the ISViewer,
+so it needs no libdragon library, newlib, libgcc or crt object; `n64.mk` still
+compiles the C side and packages the ROM.
 
 ## Regression gates
 
@@ -18,8 +22,8 @@ N64_INST=/path/to/n64_toolchain make -C tests/o64_abi/interop clean all check
 The historical expected summaries are 49/49 argument locations, 43/43 LLVM/GCC execution
 differentials, 22/22 focused Odin/GCC leaf probes plus 8/8 call-state probes
 (19/19 and 7/7 before the probes for structs wider than the argument registers),
-and 23/23 linked Odin/GCC/libdragon probes. The Milestone 0 accepted ROM
-SHA-256 was:
+and 23/23 linked Odin/GCC probes. The Milestone 0 accepted ROM, linked
+with libdragon as the interop ROM was then, had SHA-256:
 
 ```text
 824dbf5772b3e08348d0a57e410b143447350e36d6826968beba3d35e3179d6f

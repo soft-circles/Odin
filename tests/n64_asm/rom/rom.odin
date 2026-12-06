@@ -12,12 +12,7 @@ package n64_asm_rom
 
 import "base:runtime"
 
-// Fixture-local logging only: the SDK log is the test oracle.
-foreign import dragon "system:dragon"
-@(default_calling_convention="c")
-foreign dragon {
-	debugf :: proc(msg: cstring, #c_vararg args: ..any) ---
-}
+import embedder "../../n64_embedder"
 
 #assert(ODIN_OS == .N64)
 
@@ -82,7 +77,9 @@ all_passed := true
 
 @(private="file")
 check :: proc "contextless" (name: cstring, ok: bool) {
-	debugf("ODIN_N64_ASM_CHECK:v1:%s:%s\n", name, cstring("PASS") if ok else cstring("FAIL"))
+	embedder.log("ODIN_N64_ASM_CHECK:v1:")
+	embedder.log(string(name))
+	embedder.log(":PASS\n" if ok else ":FAIL\n")
 	all_passed = all_passed && ok
 }
 
@@ -102,7 +99,13 @@ leaf_returns :: proc "contextless" (code: ^Code_Buffer, arg, want: u32) -> bool 
 	leaf := Leaf(rawptr(code))
 	got := leaf(arg)
 	if got != want {
-		debugf("ODIN_N64_ASM_INFO:v1:leaf(%u) returned %u, expected %u\n", arg, got, want)
+		embedder.log("ODIN_N64_ASM_INFO:v1:leaf(")
+		embedder.log_decimal(u64(arg))
+		embedder.log(") returned ")
+		embedder.log_decimal(u64(got))
+		embedder.log(", expected ")
+		embedder.log_decimal(u64(want))
+		embedder.log("\n")
 	}
 	return got == want
 }
@@ -134,9 +137,13 @@ main :: proc() {
 	after := read_cp0_count()
 	delta := after - before // wraps correctly across a Count overflow
 	if delta == 0 || delta >= 1 << 31 {
-		debugf("ODIN_N64_ASM_INFO:v1:count before %u after %u\n", before, after)
+		embedder.log("ODIN_N64_ASM_INFO:v1:count before ")
+		embedder.log_decimal(u64(before))
+		embedder.log(" after ")
+		embedder.log_decimal(u64(after))
+		embedder.log("\n")
 	}
 	check("COUNT_ADVANCED", delta != 0 && delta < 1 << 31)
 
-	debugf(PASS_SENTINEL if all_passed else FAIL_SENTINEL)
+	embedder.log(string(PASS_SENTINEL if all_passed else FAIL_SENTINEL))
 }
