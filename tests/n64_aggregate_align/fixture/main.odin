@@ -37,3 +37,15 @@ to_fixed :: #force_inline proc "contextless" (m: Mat4, rows: int) -> (out: Mat4_
 }
 
 @(export) mul_into :: proc "contextless" (dst: ^Mat4, a, b: ^Mat4) { dst^ = mat4_mul(a^, b^) }
+
+Particle :: struct { pos_a: [3]i16, size_a: i8, flag_a: i8, pos_b: [3]i16, size_b: i8, flag_b: i8, color_a, color_b: [4]u8 }
+
+@(export) write_particles :: proc "contextless" (dst: [^]Particle, src: [^]Particle, count: int) {
+	for i in 0 ..< count {
+		encoded: Particle
+		encoded.pos_a, encoded.size_a = src[i].pos_a, src[i].size_a
+		encoded.pos_b, encoded.size_b = src[i].pos_b, src[i].size_b
+		encoded.color_a, encoded.color_b = src[i].color_a, src[i].color_b
+		(^[3]u64)(&dst[i])^ = transmute([3]u64)encoded
+	}
+}
