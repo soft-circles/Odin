@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 ODIN_ROOT = Path(__file__).resolve().parents[1]
 PYTHON = sys.executable
-EMBEDDER = ("-no-crt", "-n64-sdk:tests/n64_embedder/n64_embedder.sdk")
+EMBEDDER_FLAGS = ("-no-crt", "-n64-sdk:tests/n64_embedder/n64_embedder.sdk")
 
 @dataclass(frozen=True)
 class Stage:
@@ -83,17 +83,17 @@ def full_stages(sdk: Path, runner: str, artifacts: Path) -> list[Stage]:
         Stage("N64 public build suite", (PYTHON, "tests/n64_build/test_n64_build.py"), environment=environment),
         Stage("Odin O64 ABI differential", (PYTHON, "tests/o64_abi/differential.py"), environment=environment),
         Stage("linked O64 ABI ROM", ("make", "-C", "tests/o64_abi/interop", "clean", "all", "check"), environment=environment),
-        Stage("build standalone runtime ROM", ("./odin", "build", "tests/n64_runtime", "-target:n64", *EMBEDDER, f"-out:{rom}"), environment=environment),
+        Stage("build standalone runtime ROM", ("./odin", "build", "tests/n64_runtime", "-target:n64", *EMBEDDER_FLAGS, f"-out:{rom}"), environment=environment),
         Stage("standalone runtime lifecycle", (runner, "tests/n64_runtime/runtime.test.js", rom, "--timeout", "30"), environment=environment),
-        Stage("build asm template ROM", ("./odin", "build", "tests/n64_asm/rom", "-target:n64", *EMBEDDER, f"-out:{asm_rom}"), environment=environment),
+        Stage("build asm template ROM", ("./odin", "build", "tests/n64_asm/rom", "-target:n64", *EMBEDDER_FLAGS, f"-out:{asm_rom}"), environment=environment),
         Stage("asm template ROM run", (runner, "tests/n64_asm/rom.test.js", asm_rom, "--timeout", "30"), environment=environment),
-        Stage("build bit_field ROM", ("./odin", "build", "tests/n64_bit_field/rom", "-target:n64", *EMBEDDER, f"-out:{bit_field_rom}"), environment=environment),
+        Stage("build bit_field ROM", ("./odin", "build", "tests/n64_bit_field/rom", "-target:n64", *EMBEDDER_FLAGS, f"-out:{bit_field_rom}"), environment=environment),
         Stage("bit_field ROM run", (runner, "tests/n64_bit_field/rom.test.js", bit_field_rom, "--timeout", "30"), environment=environment),
-        Stage("build core:math acos/asin ROM", ("./odin", "build", "tests/n64_math_acos/rom", "-target:n64", *EMBEDDER, f"-out:{math_acos_rom}"), environment=environment),
+        Stage("build core:math acos/asin ROM", ("./odin", "build", "tests/n64_math_acos/rom", "-target:n64", *EMBEDDER_FLAGS, f"-out:{math_acos_rom}"), environment=environment),
         Stage("core:math acos/asin ROM run", (runner, "tests/n64_math_acos/rom.test.js", math_acos_rom, "--timeout", "30"), environment=environment),
-        Stage("build by-value parameter ROM", ("./odin", "build", "tests/n64_by_value_params/rom", "-target:n64", *EMBEDDER, f"-out:{by_value_rom}"), environment=environment),
+        Stage("build by-value parameter ROM", ("./odin", "build", "tests/n64_by_value_params/rom", "-target:n64", *EMBEDDER_FLAGS, f"-out:{by_value_rom}"), environment=environment),
         Stage("by-value parameter ROM run", (runner, "tests/n64_by_value_params/rom.test.js", by_value_rom, "--timeout", "30"), environment=environment),
-        Stage("build by-value parameter ROM at -o:speed", ("./odin", "build", "tests/n64_by_value_params/rom", "-target:n64", *EMBEDDER, "-o:speed",
+        Stage("build by-value parameter ROM at -o:speed", ("./odin", "build", "tests/n64_by_value_params/rom", "-target:n64", *EMBEDDER_FLAGS, "-o:speed",
             f"-out:{by_value_speed_rom}"), environment=environment),
         Stage("by-value parameter ROM run at -o:speed", (runner, "tests/n64_by_value_params/rom.test.js", by_value_speed_rom, "--timeout", "30"),
             environment=environment),
@@ -162,6 +162,8 @@ def main() -> int:
             parser.error("full mode requires explicit N64_INST; see N64_BUILD.md")
         if not os.environ.get("ARES_TEST") or not shutil.which(runner):
             parser.error("full mode requires an executable ARES_TEST; use Odin64 for cross-repository qualification")
+        if not os.environ.get("ODIN_N64_LLVM_BIN") and not os.environ.get("LLVM_CONFIG"):
+            parser.error("full mode requires LLVM_CONFIG or ODIN_N64_LLVM_BIN for the fork's clang and llvm-nm")
     base = (args.artifacts or ODIN_ROOT / ".n64-validation-artifacts").expanduser().resolve()
     base.mkdir(parents=True, exist_ok=True)
     artifacts = Path(tempfile.mkdtemp(prefix=f"{args.mode}-", dir=base))

@@ -40,9 +40,13 @@ failures: int
 
 expect :: proc(name: cstring, got, want: u64) {
 	if got != want {
-		embedder.log("ODIN_N64_BIT_FIELD_FAIL:"); embedder.log(string(name))
-		embedder.log(" got 0x"); embedder.log_hex(u32(got >> 32)); embedder.log_hex(u32(got))
-		embedder.log(" want 0x"); embedder.log_hex(u32(want >> 32)); embedder.log_hex(u32(want)); embedder.log("\n")
+		embedder.log("ODIN_N64_BIT_FIELD_FAIL:")
+		embedder.log(string(name))
+		embedder.log(" got 0x")
+		embedder.log_hex64(got)
+		embedder.log(" want 0x")
+		embedder.log_hex64(want)
+		embedder.log("\n")
 		failures += 1
 	}
 }

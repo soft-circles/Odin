@@ -29,8 +29,13 @@ failures: int
 
 check :: proc(name: cstring, got, want: u64) {
 	if got != want {
-		embedder.log("ODIN_N64_BY_VALUE_FAIL:"); embedder.log(string(name))
-		embedder.log(" got "); embedder.log_decimal(u64(u32(got))); embedder.log(" want "); embedder.log_decimal(u64(u32(want))); embedder.log("\n")
+		embedder.log("ODIN_N64_BY_VALUE_FAIL:")
+		embedder.log(string(name))
+		embedder.log(" got ")
+		embedder.log_decimal(u64(u32(got)))
+		embedder.log(" want ")
+		embedder.log_decimal(u64(u32(want)))
+		embedder.log("\n")
 		failures += 1
 	}
 }

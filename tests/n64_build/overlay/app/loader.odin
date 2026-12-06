@@ -10,6 +10,16 @@ import embedder "../../../n64_embedder"
 
 ROM_BASE :: uintptr(0xB000_0000)
 
+TOC_MAGIC :: 0x544F_4330
+MSYM_MAGIC :: 0x4D53_594D
+DSO_MAGIC :: 0x4453_4F31
+SYMBOL_ABSOLUTE :: 0x4000_0000
+
+R_MIPS_32 :: 2
+R_MIPS_26 :: 4
+R_MIPS_HI16 :: 5
+R_MIPS_LO16 :: 6
+
 DCACHE_LINE :: 16
 ICACHE_LINE :: 32
 
@@ -60,7 +70,7 @@ cstr :: proc(b: []u8, at: u32) -> string {
 rompak_find :: proc(suffix: string) -> (offset, size: u32, ok: bool) {
 	toc: u32
 	for i in u32(0)..<1024 {
-		if rom_u32(0x1000 + i*16) == 0x544F_4330 {
+		if rom_u32(0x1000 + i*16) == TOC_MAGIC {
 			toc = 0x1000 + i*16
 			break
 		}
@@ -216,23 +226,26 @@ relocate :: proc(prog: uintptr, prog_size: u32, relocs: []u8, values: []u32) -> 
 		v := intrinsics.unaligned_load(target)
 		sym := values[info & 0xFF_FFFF]
 		switch info >> 24 {
-		case 2:
+		case R_MIPS_32:
 			v += sym
-		case 4:
+		case R_MIPS_26:
 			addr := (v & 0x3FF_FFFF) << 2 + sym
 			v = (v & 0xFC00_0000) | ((addr & 0xFFF_FFFC) >> 2)
-		case 5:
+		case R_MIPS_HI16:
 			j := i + 1
-			for j < count && be32(relocs, j*8 + 4) >> 24 != 6 {
+			for j < count && be32(relocs, j*8 + 4) >> 24 != R_MIPS_LO16 {
 				j += 1
 			}
 			if j == count {
 				return fail("unpaired R_MIPS_HI16")
 			}
+			if be32(relocs, j*8) + 4 > prog_size {
+				return fail("relocation out of range")
+			}
 			lo := intrinsics.unaligned_load((^u32)(prog + uintptr(be32(relocs, j*8))))
 			addr := (v & 0xFFFF) << 16 + u32(i32(i16(lo & 0xFFFF))) + sym
 			v = (v & 0xFFFF_0000) | ((addr + 0x8000) >> 16)
-		case 6:
+		case R_MIPS_LO16:
 			v = (v & 0xFFFF_0000) | ((v + sym) & 0xFFFF)
 		case:
 			return fail("unsupported relocation type")
@@ -254,7 +267,7 @@ flush_code :: proc(addr: uintptr, size: u32) {
 load_module :: proc(path: string) -> (m: Module, ok: bool) {
 	dfs, _ := rompak_find(".dfs") or_return
 	msym, _ := rompak_find(".msym") or_return
-	if rom_u32(msym) != 0x4D53_594D {
+	if rom_u32(msym) != MSYM_MAGIC {
 		return m, fail("no MSYM table")
 	}
 	table := make([]u8, rom_u32(msym + 4))
@@ -262,7 +275,7 @@ load_module :: proc(path: string) -> (m: Module, ok: bool) {
 	symbols := rom_u32(msym + 8)
 
 	file, _ := dfs_find(dfs, path) or_return
-	if rom_u32(file) != 0x4453_4F31 {
+	if rom_u32(file) != DSO_MAGIC {
 		return m, fail("not a DSO1 module")
 	}
 	m.resident = unpack_blob(file, rom_u32(file + 4), rom_u32(file + 8)) or_return
@@ -289,7 +302,7 @@ load_module :: proc(path: string) -> (m: Module, ok: bool) {
 				return m, fail("import missing from the ROM's MSYM table")
 			}
 		} else {
-			m.values[i] = value if info & 0x4000_0000 != 0 else value + u32(prog)
+			m.values[i] = value if info & SYMBOL_ABSOLUTE != 0 else value + u32(prog)
 		}
 	}
 	relocate(prog, prog_size, temp[relocs:relocs + num_relocs*8], m.values) or_return

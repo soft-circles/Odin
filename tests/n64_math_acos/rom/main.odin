@@ -39,10 +39,15 @@ close :: proc(got, want: f64) -> bool {
 
 report :: proc(name: cstring, x, got, want: f64) {
 	xb, gb, wb := transmute(u64)x, transmute(u64)got, transmute(u64)want
-	embedder.log("ODIN_N64_MATH_ACOS_FAIL:"); embedder.log(string(name))
-	embedder.log(" x=0x"); embedder.log_hex(u32(xb >> 32)); embedder.log_hex(u32(xb))
-	embedder.log(" got 0x"); embedder.log_hex(u32(gb >> 32)); embedder.log_hex(u32(gb))
-	embedder.log(" want 0x"); embedder.log_hex(u32(wb >> 32)); embedder.log_hex(u32(wb)); embedder.log("\n")
+	embedder.log("ODIN_N64_MATH_ACOS_FAIL:")
+	embedder.log(string(name))
+	embedder.log(" x=0x")
+	embedder.log_hex64(xb)
+	embedder.log(" got 0x")
+	embedder.log_hex64(gb)
+	embedder.log(" want 0x")
+	embedder.log_hex64(wb)
+	embedder.log("\n")
 	failures += 1
 }
 

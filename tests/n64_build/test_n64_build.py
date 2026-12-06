@@ -36,7 +36,7 @@ REQUIRED_SDK_TOOLS = (
 )
 
 
-EMBEDDER = ODIN_ROOT / "tests/n64_embedder"
+EMBEDDER_DIR = ODIN_ROOT / "tests/n64_embedder"
 EMBEDDER_SDK_TOOLS = ("bin/n64sym", "bin/n64elfcompress", "bin/mkdfs", "bin/n64tool", "bin/ed64romconfig")
 
 
@@ -75,7 +75,7 @@ def configured_sdk() -> Path | None:
 def embed(parent: Path) -> str:
 	"""Copy the n64_embedder package beside the apps in parent and return the import that links it."""
 	if not (parent / "n64_embedder").is_dir():
-		shutil.copytree(EMBEDDER, parent / "n64_embedder")
+		shutil.copytree(EMBEDDER_DIR, parent / "n64_embedder")
 	return "@(require) import \"../n64_embedder\"\n\n"
 
 
@@ -144,7 +144,9 @@ def create_foreign_source_app(parent: Path, name: str, embedder: bool = False) -
 	(app / "helper.c").write_text(
 		"#include <rsp.h>\n"
 		"#include <inttypes.h>\n"
+		"#include <stdio.h>\n"
 		"_Static_assert(INT_FAST16_MAX == 0x7fffffff, \"GCC's int_fast16_t is int\");\n"
+		"int helper_format(char *text) { return snprintf(text, 32, \"%\" PRId32 \" %ld\", INT32_C(1), INT32_MAX); }\n"
 		"#ifndef FROM_CFLAGS\n"
 		"#error FROM_CFLAGS must come from -n64-cflags\n"
 		"#endif\n"
@@ -1516,9 +1518,9 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		self.root = Path(self.temporary.name)
 
 	def build(self, app: Path, *arguments: str, **options) -> subprocess.CompletedProcess[str]:
-		return run_build(app, "-no-crt", f"-n64-sdk:{EMBEDDER / 'n64_embedder.sdk'}", *arguments, **options)
+		return run_build(app, "-no-crt", f"-n64-sdk:{EMBEDDER_DIR / 'n64_embedder.sdk'}", *arguments, **options)
 
-	def test_foreign_objects_and_archives_are_preserved_for_libdragon_linking(self):
+	def test_foreign_objects_and_archives_are_preserved_for_the_rom_link(self):
 		app = self.root / "foreign inputs"
 		app.mkdir()
 		(app / "object.c").write_text("int object_data = 20; int object_value(int *p) { return *p; }\n", encoding="utf-8")
@@ -1553,7 +1555,7 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		(app / "main.odin").write_text(
 			"package foreign_inputs\n\n"
 			+ embed(self.root)
-			+ 			"foreign import object_lib \"object.o\"\n"
+			+ "foreign import object_lib \"object.o\"\n"
 			"foreign import archive_lib \"helpers.a\"\n\n"
 			"foreign object_lib { object_data: i32; object_value :: proc \"c\" (p: ^i32) -> i32 --- }\n"
 			"foreign archive_lib { archive_value :: proc \"c\" () -> i32 --- }\n\n"
@@ -1626,7 +1628,7 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		(app / "main.odin").write_text(
 			"package rsp_names\n\n"
 			+ embed(self.root)
-			+ 			"foreign import lib {\"helper.c\", \"rsp-café.S\"}\n\n"
+			+ "foreign import lib {\"helper.c\", \"rsp-café.S\"}\n\n"
 			"@(default_calling_convention=\"c\")\n"
 			"foreign lib { keep_lib_linked :: proc() -> rawptr --- }\n\n"
 			"main :: proc() {\n"
@@ -1744,8 +1746,8 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		for name in ("base", "core", "shared", "vendor", "misc"):
 			(odin_root / name).symlink_to(ODIN_ROOT / name, target_is_directory=True)
 		bundled = make_tool_facade(self.root, self.sdk)
-		shutil.copy2(EMBEDDER / "n64_embedder.sdk", bundled / "odin-n64.sdk")
-		shutil.copy2(EMBEDDER / "n64_embedder.ld", bundled / "n64_embedder.ld")
+		shutil.copy2(EMBEDDER_DIR / "n64_embedder.sdk", bundled / "odin-n64.sdk")
+		shutil.copy2(EMBEDDER_DIR / "n64_embedder.ld", bundled / "n64_embedder.ld")
 		bundled.rename(odin_root / "n64")
 		self.assertEqual(list((odin_root / "n64/bin").glob("mips64-elf-*")), [])
 		app = create_foreign_source_app(self.root, "microcode without gcc", embedder=True)

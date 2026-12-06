@@ -3,8 +3,6 @@ package overlay_app
 
 import embedder "../../../n64_embedder"
 
-// Loads the Odin overlay that -n64-dso built into the ROM's DragonFS with loader.odin and calls it twice.
-
 main :: proc() {
 	module, ok := load_module("overlay.dso")
 	if !ok {

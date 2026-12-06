@@ -77,7 +77,9 @@ all_passed := true
 
 @(private="file")
 check :: proc "contextless" (name: cstring, ok: bool) {
-	embedder.log("ODIN_N64_ASM_CHECK:v1:"); embedder.log(string(name)); embedder.log(":PASS\n" if ok else ":FAIL\n")
+	embedder.log("ODIN_N64_ASM_CHECK:v1:")
+	embedder.log(string(name))
+	embedder.log(":PASS\n" if ok else ":FAIL\n")
 	all_passed = all_passed && ok
 }
 
@@ -97,8 +99,13 @@ leaf_returns :: proc "contextless" (code: ^Code_Buffer, arg, want: u32) -> bool 
 	leaf := Leaf(rawptr(code))
 	got := leaf(arg)
 	if got != want {
-		embedder.log("ODIN_N64_ASM_INFO:v1:leaf("); embedder.log_decimal(u64(arg)); embedder.log(") returned ")
-		embedder.log_decimal(u64(got)); embedder.log(", expected "); embedder.log_decimal(u64(want)); embedder.log("\n")
+		embedder.log("ODIN_N64_ASM_INFO:v1:leaf(")
+		embedder.log_decimal(u64(arg))
+		embedder.log(") returned ")
+		embedder.log_decimal(u64(got))
+		embedder.log(", expected ")
+		embedder.log_decimal(u64(want))
+		embedder.log("\n")
 	}
 	return got == want
 }
@@ -130,8 +137,11 @@ main :: proc() {
 	after := read_cp0_count()
 	delta := after - before // wraps correctly across a Count overflow
 	if delta == 0 || delta >= 1 << 31 {
-		embedder.log("ODIN_N64_ASM_INFO:v1:count before "); embedder.log_decimal(u64(before))
-		embedder.log(" after "); embedder.log_decimal(u64(after)); embedder.log("\n")
+		embedder.log("ODIN_N64_ASM_INFO:v1:count before ")
+		embedder.log_decimal(u64(before))
+		embedder.log(" after ")
+		embedder.log_decimal(u64(after))
+		embedder.log("\n")
 	}
 	check("COUNT_ADVANCED", delta != 0 && delta < 1 << 31)
 

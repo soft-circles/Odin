@@ -5,7 +5,8 @@ import "base:intrinsics"
 
 // The embedder the N64 ROM tests build with -no-crt and n64_embedder.sdk: it writes through the ISViewer that ares
 // emulates, takes its heap from a static block, starts the CPU and FPU as libdragon's entrypoint does and stops in a
-// loop. A ROM imports it with @(require) import and logs through log, log_decimal and log_hex.
+// loop. A ROM imports it and logs through log, log_decimal, log_hex and log_hex64; one that logs nothing itself imports
+// it with @(require).
 
 @(private)
 ISVIEWER_LENGTH :: 0xB3FF_0014
@@ -39,12 +40,13 @@ odin_n64_abort :: proc "c" () -> ! {
 	for {}
 }
 
-@(private)
+@(private, align=16)
 heap: [1024 * 1024]u8
 @(private)
 heap_used: int
 
 // Each block keeps its size in the 8 bytes before it, so a resize knows how much to copy. Freed blocks are not reused.
+// Fresh blocks hold a non-zero pattern, as reused malloc blocks would, so the runtime's own zeroing stays tested.
 @(export, link_name="__odin_n64_heap_alloc")
 odin_n64_heap_alloc :: proc "c" (size: int) -> rawptr {
 	if size < 0 || size > len(heap) {
@@ -57,6 +59,9 @@ odin_n64_heap_alloc :: proc "c" (size: int) -> rawptr {
 	block := &heap[heap_used]
 	heap_used += need
 	(^int)(block)^ = size
+	for i in 8..<8 + size {
+		heap[heap_used - need + i] = 0xA5
+	}
 	return rawptr(uintptr(block) + 8)
 }
 
@@ -90,6 +95,11 @@ log_decimal :: proc "contextless" (value: u64) {
 	odin_n64_write(&digits[i], len(digits) - i)
 }
 
+log_hex64 :: proc "contextless" (value: u64) {
+	log_hex(u32(value >> 32))
+	log_hex(u32(value))
+}
+
 log_hex :: proc "contextless" (value: u32) {
 	digits: [8]u8
 	for i in 0..<8 {
@@ -110,7 +120,13 @@ STATUS :: 0x2000_0000 | 0x0400_0000 | 0x0010_0000 | 0x80 | 0x40 | 0x20
 FCR31 :: 0x0100_0000 | 0x800 | 0x400 | 0x200
 
 @(private)
-write_status :: asm(v: u32) [#volatile, #clobber memory] { mtc0 v, %c0_status }
+write_status :: asm(v: u32) [#volatile, #clobber memory] {
+	mtc0 v, %c0_status
+	nop
+	nop
+	nop
+	nop
+}
 
 @(private)
 write_fcr31 :: asm(v: u32) [#volatile] { ctc1 v, %fcr31 }
