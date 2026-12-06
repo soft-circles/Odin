@@ -3,12 +3,7 @@ package n64_math_acos
 import "base:runtime"
 import "core:math"
 
-// Fixture-local logging only; this compiler test has no Odin64 dependency.
-foreign import dragon "system:dragon"
-@(default_calling_convention="c")
-foreign dragon {
-	debugf :: proc(msg: cstring, #c_vararg args: ..any) ---
-}
+import embedder "../../n64_embedder"
 
 #assert(ODIN_OS == .N64)
 #assert(ODIN_ENDIAN == .Big)
@@ -44,8 +39,10 @@ close :: proc(got, want: f64) -> bool {
 
 report :: proc(name: cstring, x, got, want: f64) {
 	xb, gb, wb := transmute(u64)x, transmute(u64)got, transmute(u64)want
-	debugf("ODIN_N64_MATH_ACOS_FAIL:%s x=0x%08lx%08lx got 0x%08lx%08lx want 0x%08lx%08lx\n", name,
-	       u32(xb >> 32), u32(xb), u32(gb >> 32), u32(gb), u32(wb >> 32), u32(wb))
+	embedder.log("ODIN_N64_MATH_ACOS_FAIL:"); embedder.log(string(name))
+	embedder.log(" x=0x"); embedder.log_hex(u32(xb >> 32)); embedder.log_hex(u32(xb))
+	embedder.log(" got 0x"); embedder.log_hex(u32(gb >> 32)); embedder.log_hex(u32(gb))
+	embedder.log(" want 0x"); embedder.log_hex(u32(wb >> 32)); embedder.log_hex(u32(wb)); embedder.log("\n")
 	failures += 1
 }
 
@@ -71,7 +68,7 @@ main :: proc() {
 	check_f64()
 	check_f32()
 	if failures == 0 {
-		debugf("ODIN_N64_MATH_ACOS_PASS\n")
+		embedder.log("ODIN_N64_MATH_ACOS_PASS\n")
 	}
-	debugf("ODIN_N64_MATH_ACOS_DONE\n")
+	embedder.log("ODIN_N64_MATH_ACOS_DONE\n")
 }

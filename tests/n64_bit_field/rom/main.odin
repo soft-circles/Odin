@@ -2,12 +2,7 @@ package n64_bit_field
 
 import "base:runtime"
 
-// Fixture-local logging only; this compiler test has no Odin64 dependency.
-foreign import dragon "system:dragon"
-@(default_calling_convention="c")
-foreign dragon {
-	debugf :: proc(msg: cstring, #c_vararg args: ..any) ---
-}
+import embedder "../../n64_embedder"
 
 #assert(ODIN_OS == .N64)
 
@@ -45,8 +40,9 @@ failures: int
 
 expect :: proc(name: cstring, got, want: u64) {
 	if got != want {
-		debugf("ODIN_N64_BIT_FIELD_FAIL:%s got 0x%08lx%08lx want 0x%08lx%08lx\n", name,
-		       u32(got >> 32), u32(got), u32(want >> 32), u32(want))
+		embedder.log("ODIN_N64_BIT_FIELD_FAIL:"); embedder.log(string(name))
+		embedder.log(" got 0x"); embedder.log_hex(u32(got >> 32)); embedder.log_hex(u32(got))
+		embedder.log(" want 0x"); embedder.log_hex(u32(want >> 32)); embedder.log_hex(u32(want)); embedder.log("\n")
 		failures += 1
 	}
 }
@@ -125,7 +121,7 @@ main :: proc() {
 	check_wide()
 	check_split()
 	if failures == 0 {
-		debugf("ODIN_N64_BIT_FIELD_PASS\n")
+		embedder.log("ODIN_N64_BIT_FIELD_PASS\n")
 	}
-	debugf("ODIN_N64_BIT_FIELD_DONE\n")
+	embedder.log("ODIN_N64_BIT_FIELD_DONE\n")
 }
