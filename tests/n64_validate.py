@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 ODIN_ROOT = Path(__file__).resolve().parents[1]
 PYTHON = sys.executable
+EMBEDDER = ("-no-crt", "-n64-sdk:tests/n64_embedder/n64_embedder.sdk")
 
 @dataclass(frozen=True)
 class Stage:
@@ -82,17 +83,17 @@ def full_stages(sdk: Path, runner: str, artifacts: Path) -> list[Stage]:
         Stage("N64 public build suite", (PYTHON, "tests/n64_build/test_n64_build.py"), environment=environment),
         Stage("Odin O64 ABI differential", (PYTHON, "tests/o64_abi/differential.py"), environment=environment),
         Stage("linked O64 ABI ROM", ("make", "-C", "tests/o64_abi/interop", "clean", "all", "check"), environment=environment),
-        Stage("build standalone runtime ROM", ("./odin", "build", "tests/n64_runtime", "-target:n64", f"-out:{rom}"), environment=environment),
+        Stage("build standalone runtime ROM", ("./odin", "build", "tests/n64_runtime", "-target:n64", *EMBEDDER, f"-out:{rom}"), environment=environment),
         Stage("standalone runtime lifecycle", (runner, "tests/n64_runtime/runtime.test.js", rom, "--timeout", "30"), environment=environment),
-        Stage("build asm template ROM", ("./odin", "build", "tests/n64_asm/rom", "-target:n64", f"-out:{asm_rom}"), environment=environment),
+        Stage("build asm template ROM", ("./odin", "build", "tests/n64_asm/rom", "-target:n64", *EMBEDDER, f"-out:{asm_rom}"), environment=environment),
         Stage("asm template ROM run", (runner, "tests/n64_asm/rom.test.js", asm_rom, "--timeout", "30"), environment=environment),
-        Stage("build bit_field ROM", ("./odin", "build", "tests/n64_bit_field/rom", "-target:n64", f"-out:{bit_field_rom}"), environment=environment),
+        Stage("build bit_field ROM", ("./odin", "build", "tests/n64_bit_field/rom", "-target:n64", *EMBEDDER, f"-out:{bit_field_rom}"), environment=environment),
         Stage("bit_field ROM run", (runner, "tests/n64_bit_field/rom.test.js", bit_field_rom, "--timeout", "30"), environment=environment),
-        Stage("build core:math acos/asin ROM", ("./odin", "build", "tests/n64_math_acos/rom", "-target:n64", f"-out:{math_acos_rom}"), environment=environment),
+        Stage("build core:math acos/asin ROM", ("./odin", "build", "tests/n64_math_acos/rom", "-target:n64", *EMBEDDER, f"-out:{math_acos_rom}"), environment=environment),
         Stage("core:math acos/asin ROM run", (runner, "tests/n64_math_acos/rom.test.js", math_acos_rom, "--timeout", "30"), environment=environment),
-        Stage("build by-value parameter ROM", ("./odin", "build", "tests/n64_by_value_params/rom", "-target:n64", f"-out:{by_value_rom}"), environment=environment),
+        Stage("build by-value parameter ROM", ("./odin", "build", "tests/n64_by_value_params/rom", "-target:n64", *EMBEDDER, f"-out:{by_value_rom}"), environment=environment),
         Stage("by-value parameter ROM run", (runner, "tests/n64_by_value_params/rom.test.js", by_value_rom, "--timeout", "30"), environment=environment),
-        Stage("build by-value parameter ROM at -o:speed", ("./odin", "build", "tests/n64_by_value_params/rom", "-target:n64", "-o:speed",
+        Stage("build by-value parameter ROM at -o:speed", ("./odin", "build", "tests/n64_by_value_params/rom", "-target:n64", *EMBEDDER, "-o:speed",
             f"-out:{by_value_speed_rom}"), environment=environment),
         Stage("by-value parameter ROM run at -o:speed", (runner, "tests/n64_by_value_params/rom.test.js", by_value_speed_rom, "--timeout", "30"),
             environment=environment),

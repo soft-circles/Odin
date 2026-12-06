@@ -4,12 +4,7 @@ package n64_runtime
 
 import "base:runtime"
 
-// Fixture-local logging only; this compiler test has no Odin64 dependency.
-foreign import dragon "system:dragon"
-@(default_calling_convention="c")
-foreign dragon {
-	debugf :: proc(msg: cstring, #c_vararg args: ..any) ---
-}
+import embedder "../n64_embedder"
 
 #assert(ODIN_OS == .N64)
 
@@ -21,10 +16,10 @@ main :: proc() {
 	   !verify_maps() || !verify_no_default_random_generator() {
 		return
 	}
-	debugf(PASS_SENTINEL)
+	embedder.log(PASS_SENTINEL)
 	runtime_phase = 3
 	main_returned = true
-	debugf(MAIN_RETURN_SENTINEL)
+	embedder.log(MAIN_RETURN_SENTINEL)
 }
 
 ORDERING_SENTINEL    :: "ODIN_N64_RUNTIME_CHECK:v2:ORDERING:PASS\n"
@@ -151,9 +146,9 @@ initialize_runtime_probe :: proc() {
 @(fini)
 finalize_runtime_probe :: proc "contextless" () {
 	if main_returned && runtime_phase == 3 {
-		debugf(CLEANUP_SENTINEL)
+		embedder.log(CLEANUP_SENTINEL)
 	} else {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:CLEANUP_ORDER\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:CLEANUP_ORDER\n")
 	}
 	// Last: a panic message must reach the emulator log through the runtime.
 	panic_contextless(PANIC_SENTINEL)
@@ -162,25 +157,25 @@ finalize_runtime_probe :: proc "contextless" () {
 @(private="file")
 verify_runtime_ordering :: proc() -> bool {
 	if runtime_phase != 2 || global_initialized != GLOBAL_MAGIC {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:STARTUP_ORDER\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:STARTUP_ORDER\n")
 		return false
 	}
 	if !bytes_have_pattern(init_general_memory, 32, 0x20) ||
 	   !bytes_have_pattern(init_temp_memory, 32, 0x40) {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:INIT_ALLOCATION\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:INIT_ALLOCATION\n")
 		return false
 	}
 	if runtime.mem_free(init_general_memory) != .None {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:INIT_GENERAL_FREE\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:INIT_GENERAL_FREE\n")
 		return false
 	}
 	init_general_memory = nil
 	if runtime.mem_free_all(context.temp_allocator) != .None {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:INIT_TEMP_RESET\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:INIT_TEMP_RESET\n")
 		return false
 	}
 	init_temp_memory = nil
-	debugf(ORDERING_SENTINEL)
+	embedder.log(ORDERING_SENTINEL)
 	return true
 }
 
@@ -188,7 +183,7 @@ verify_runtime_ordering :: proc() -> bool {
 verify_general_allocator :: proc() -> bool {
 	p, err := alloc(32, 64)
 	if err != .None || p == nil || uintptr(p) & 63 != 0 || !bytes_are_zero(p, 32) {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_ALLOC_ALIGN_ZERO\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_ALLOC_ALIGN_ZERO\n")
 		return false
 	}
 	fill_bytes(p, 32, 0x60)
@@ -196,7 +191,7 @@ verify_general_allocator :: proc() -> bool {
 	grown, grow_err := resize(p, 32, 96, 64)
 	if grow_err != .None || grown == nil || uintptr(grown) & 63 != 0 ||
 	   !bytes_have_pattern(grown, 32, 0x60) || !bytes_are_zero(rawptr(uintptr(grown)+32), 64) {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_RESIZE_GROW\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_RESIZE_GROW\n")
 		if grown != nil {
 			_ = runtime.mem_free(grown)
 		} else {
@@ -208,7 +203,7 @@ verify_general_allocator :: proc() -> bool {
 	shrunk, shrink_err := resize(grown, 96, 16, 64)
 	if shrink_err != .None || shrunk == nil || uintptr(shrunk) & 63 != 0 ||
 	   !bytes_have_pattern(shrunk, 16, 0x60) {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_RESIZE_SHRINK\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_RESIZE_SHRINK\n")
 		if shrunk != nil {
 			_ = runtime.mem_free(shrunk)
 		} else {
@@ -220,7 +215,7 @@ verify_general_allocator :: proc() -> bool {
 	failed_resize, failed_resize_err := resize(shrunk, 16, OOM_SIZE, 64)
 	if failed_resize != nil || failed_resize_err != .Out_Of_Memory ||
 	   !bytes_have_pattern(shrunk, 16, 0x60) {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_FAILED_RESIZE\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_FAILED_RESIZE\n")
 		if failed_resize != nil {
 			_ = runtime.mem_free(failed_resize)
 		} else {
@@ -231,7 +226,7 @@ verify_general_allocator :: proc() -> bool {
 
 	oom, oom_err := alloc(OOM_SIZE, 16)
 	if oom != nil || oom_err != .Out_Of_Memory {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_OOM\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_OOM\n")
 		if oom != nil {
 			_ = runtime.mem_free(oom)
 		}
@@ -240,7 +235,7 @@ verify_general_allocator :: proc() -> bool {
 	}
 
 	if runtime.mem_free(shrunk) != .None {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_FREE\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_FREE\n")
 		return false
 	}
 
@@ -249,7 +244,7 @@ verify_general_allocator :: proc() -> bool {
 	// word loads, so the zeroing must not use them there.
 	odd, odd_err := alloc(3, 1)
 	if odd_err != .None || odd == nil || !bytes_are_zero(odd, 3) {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_ODD_ALLOC\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_ODD_ALLOC\n")
 		if odd != nil {
 			_ = runtime.mem_free(odd)
 		}
@@ -259,7 +254,7 @@ verify_general_allocator :: proc() -> bool {
 	odd_grown, odd_grow_err := resize(odd, 3, 101, 1)
 	if odd_grow_err != .None || odd_grown == nil ||
 	   !bytes_have_pattern(odd_grown, 3, 0x30) || !bytes_are_zero(rawptr(uintptr(odd_grown)+3), 98) {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_RESIZE_GROW_UNALIGNED\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_RESIZE_GROW_UNALIGNED\n")
 		if odd_grown != nil {
 			_ = runtime.mem_free(odd_grown)
 		} else {
@@ -268,10 +263,10 @@ verify_general_allocator :: proc() -> bool {
 		return false
 	}
 	if runtime.mem_free(odd_grown) != .None {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_FREE\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_FREE\n")
 		return false
 	}
-	debugf(GENERAL_SENTINEL)
+	embedder.log(GENERAL_SENTINEL)
 	return true
 }
 
@@ -280,7 +275,7 @@ verify_temp_allocator :: proc() -> bool {
 	temp := context.temp_allocator
 	first, first_err := alloc(64, 32, temp)
 	if first_err != .None || first == nil || uintptr(first) & 31 != 0 || !bytes_are_zero(first, 64) {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:TEMP_ALLOC_ALIGN_ZERO\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:TEMP_ALLOC_ALIGN_ZERO\n")
 		return false
 	}
 	fill_bytes(first, 64, 0x80)
@@ -288,44 +283,44 @@ verify_temp_allocator :: proc() -> bool {
 	grown, grow_err := resize(first, 64, 128, 32, temp)
 	if grow_err != .None || grown != first || uintptr(grown) & 31 != 0 ||
 	   !bytes_have_pattern(grown, 64, 0x80) || !bytes_are_zero(rawptr(uintptr(grown)+64), 64) {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:TEMP_RESIZE_GROW\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:TEMP_RESIZE_GROW\n")
 		return false
 	}
 
 	shrunk, shrink_err := resize(grown, 128, 32, 32, temp)
 	if shrink_err != .None || shrunk != grown || uintptr(shrunk) & 31 != 0 ||
 	   !bytes_have_pattern(shrunk, 32, 0x80) {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:TEMP_RESIZE_SHRINK\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:TEMP_RESIZE_SHRINK\n")
 		return false
 	}
 
 	failed_resize, failed_resize_err := resize(shrunk, 32, OOM_SIZE, 32, temp)
 	if failed_resize != nil || failed_resize_err != .Out_Of_Memory ||
 	   !bytes_have_pattern(shrunk, 32, 0x80) {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:TEMP_FAILED_RESIZE\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:TEMP_FAILED_RESIZE\n")
 		return false
 	}
 
 	if runtime.mem_free_all(temp) != .None {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:TEMP_RESET\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:TEMP_RESET\n")
 		return false
 	}
 	second, second_err := alloc(64, 32, temp)
 	if second_err != .None || second != first || !bytes_are_zero(second, 64) {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:TEMP_RESET_REUSE_ZERO\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:TEMP_RESET_REUSE_ZERO\n")
 		return false
 	}
 
 	temp_oom, temp_oom_err := alloc(OOM_SIZE, 16, temp)
 	if temp_oom != nil || temp_oom_err != .Out_Of_Memory {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:TEMP_OOM\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:TEMP_OOM\n")
 		return false
 	}
 	if runtime.mem_free_all(temp) != .None {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:TEMP_FINAL_RESET\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:TEMP_FINAL_RESET\n")
 		return false
 	}
-	debugf(TEMP_SENTINEL)
+	embedder.log(TEMP_SENTINEL)
 	return true
 }
 
@@ -371,7 +366,7 @@ verify_allocator_replaceability :: proc() -> bool {
 	}
 	context.allocator = general_state.backing
 	if !general_ok || general_state.calls != 2 {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_REPLACE\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:GENERAL_REPLACE\n")
 		return false
 	}
 
@@ -387,11 +382,11 @@ verify_allocator_replaceability :: proc() -> bool {
 	}
 	context.temp_allocator = temp_state.backing
 	if !temp_ok || temp_state.calls != 2 {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:TEMP_REPLACE\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:TEMP_REPLACE\n")
 		return false
 	}
 
-	debugf(REPLACE_SENTINEL)
+	embedder.log(REPLACE_SENTINEL)
 	return true
 }
 
@@ -423,7 +418,7 @@ verify_maps :: proc() -> bool {
 		}
 	}
 	if !numbers_ok || sum != expected_sum - 7 {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:MAP_INT\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:MAP_INT\n")
 		return false
 	}
 
@@ -435,19 +430,19 @@ verify_maps :: proc() -> bool {
 	beta, beta_found := names["beta"]
 	_, gamma_found := names["gamma"]
 	if len(names) != 2 || names["alpha"] != 3 || !beta_found || beta != 2 || gamma_found {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:MAP_STRING\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:MAP_STRING\n")
 		return false
 	}
 
-	debugf(MAP_SENTINEL)
+	embedder.log(MAP_SENTINEL)
 	return true
 }
 
 verify_no_default_random_generator :: proc() -> bool {
 	if context.random_generator.procedure != nil {
-		debugf("ODIN_N64_RUNTIME_FAIL:v2:DEFAULT_RANDOM_GENERATOR\n")
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:DEFAULT_RANDOM_GENERATOR\n")
 		return false
 	}
-	debugf(RANDOM_SENTINEL)
+	embedder.log(RANDOM_SENTINEL)
 	return true
 }

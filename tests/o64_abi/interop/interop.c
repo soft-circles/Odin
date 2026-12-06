@@ -1,8 +1,23 @@
 #include <stdarg.h>
 #include <stdint.h>
-#include <libdragon.h>
 
 #define NOINLINE __attribute__((noinline))
+
+#define ISVIEWER_LENGTH ((volatile uint32_t *)0xB3FF0014)
+#define ISVIEWER_BUFFER ((volatile uint32_t *)0xB3FF0020)
+
+static void log_text(const char *text) {
+	uint32_t length = 0;
+	while (text[length] != 0) {
+		uint32_t word = 0;
+		for (int i = 0; i < 4; i++) {
+			uint32_t byte = text[length] != 0 ? (uint8_t)text[length++] : 0;
+			word |= byte << (24 - 8 * i);
+		}
+		ISVIEWER_BUFFER[(length - 1) / 4] = word;
+	}
+	*ISVIEWER_LENGTH = length;
+}
 
 struct S3 { uint8_t a, b, c; };
 struct S12 { uint32_t a, b, c; };
@@ -140,14 +155,11 @@ int main(void) {
 	uint32_t x = 0x81234567;
 	int failures = 0;
 
-	debug_init_emulog();
-	console_init();
-	printf("Odin O64 ABI hardware test\n\n");
+	log_text("Odin O64 ABI hardware test\n\n");
 
 #define CHECK(label, condition) do { \
 	if (!(condition)) { \
-		debugf("FAIL: " label "\n"); \
-		printf("FAIL: " label "\n"); \
+		log_text("FAIL: " label "\n"); \
 		failures++; \
 	} \
 } while (0)
@@ -189,11 +201,9 @@ int main(void) {
 #undef CHECK
 
 	if (failures == 0) {
-		debugf("PASS: Odin O64 ABI 23/23\n");
-		printf("PASS: Odin O64 ABI 23/23\n");
+		log_text("PASS: Odin O64 ABI 23/23\n");
 	} else {
-		debugf("FAIL: Odin O64 ABI\n");
-		printf("FAIL: Odin O64 ABI (%d/23 failed)\n", failures);
+		log_text("FAIL: Odin O64 ABI\n");
 	}
 
 	keep_reference_entries();
