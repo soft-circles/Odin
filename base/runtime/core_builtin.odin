@@ -90,7 +90,11 @@ copy_slice_raw :: proc "contextless" (dst, src: rawptr, dst_len, src_len, elem_s
 // Prefer the procedure group `copy`.
 @builtin
 copy_slice :: #force_inline proc "contextless" (dst, src: $T/[]$E) -> int {
-	return copy_slice_raw(raw_data(dst), raw_data(src), len(dst), len(src), size_of(E))
+	n := min(len(dst), len(src))
+	if n > 0 {
+		intrinsics.mem_copy(raw_data(dst), raw_data(src), n*size_of(E))
+	}
+	return n
 }
 
 // `copy_from_string` is a built-in procedure that copies elements from a source string `src` to a destination slice `dst`.

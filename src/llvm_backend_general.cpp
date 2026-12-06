@@ -1568,6 +1568,17 @@ gb_internal void lb_lower_store_alignment_to_known(lbProcedure *p, LLVMValueRef 
 	}
 }
 
+gb_internal void lb_raise_access_alignment_to_type(lbProcedure *p, LLVMValueRef access, LLVMValueRef ptr, Type *type) {
+	u64 align = cast(u64)type_align_of(type);
+	if (align <= LLVMGetAlignment(access)) {
+		return;
+	}
+	u64 known = lb_known_address_alignment(p->module, ptr, align);
+	if (known > LLVMGetAlignment(access)) {
+		LLVMSetAlignment(access, cast(unsigned)known);
+	}
+}
+
 gb_internal LLVMValueRef OdinLLVMBuildLoad(lbProcedure *p, LLVMTypeRef type, LLVMValueRef value) {
 	LLVMValueRef result = LLVMBuildLoad2(p->builder, type, value, "");
 
@@ -1990,7 +2001,7 @@ gb_internal unsigned lb_alignment_at_offset(unsigned alignment, i64 offset, i64 
 	return cast(unsigned)gb_min(cast(i64)a, size);
 }
 
-gb_internal bool lb_try_copy_loaded_aggregate(lbProcedure *p, LLVMValueRef dst, LLVMValueRef load) {
+gb_internal bool lb_try_copy_loaded_aggregate(lbProcedure *p, LLVMValueRef dst, LLVMValueRef load, unsigned dst_alignment_hint) {
 	enum {MAX_SCALAR_COPY_SIZE = 64};
 
 	if (!lb_is_plain_load(p->module, load)) {
@@ -2025,12 +2036,12 @@ gb_internal bool lb_try_copy_loaded_aggregate(lbProcedure *p, LLVMValueRef dst, 
 	LLVMTypeRef i64_type = LLVMInt64TypeInContext(ctx);
 
 	if (size > MAX_SCALAR_COPY_SIZE) {
-		lb_emit_memmove(p, dst, lb_try_get_alignment(dst, 1), src, LLVMGetAlignment(load), LLVMConstInt(i64_type, size, false));
+		lb_emit_memmove(p, dst, dst_alignment_hint ? dst_alignment_hint : lb_try_get_alignment(dst, 1), src, LLVMGetAlignment(load), LLVMConstInt(i64_type, size, false));
 		return true;
 	}
 
 	unsigned src_alignment = LLVMGetAlignment(load);
-	unsigned dst_alignment = lb_try_get_alignment(dst, 1);
+	unsigned dst_alignment = dst_alignment_hint ? dst_alignment_hint : lb_try_get_alignment(dst, 1);
 
 	LLVMValueRef values [MAX_SCALAR_COPY_SIZE/8 + 3] = {};
 	i64          offsets[MAX_SCALAR_COPY_SIZE/8 + 3] = {};
@@ -2235,6 +2246,21 @@ gb_internal bool lb_emit_store_writes_every_byte(lbProcedure *p, Type *type, lbV
 	);
 }
 
+gb_internal bool lb_load_of_whole_written_local(LLVMValueRef v) {
+	if (!LLVMIsALoadInst(v)) {
+		return false;
+	}
+	LLVMValueRef src = LLVMGetOperand(v, 0);
+	if (!LLVMIsAAllocaInst(src)) {
+		return false;
+	}
+	if (LLVMGetAllocatedType(src) != LLVMTypeOf(v)) {
+		return true;
+	}
+	LLVMValueRef prev = LLVMGetPreviousInstruction(v);
+	return prev != nullptr && LLVMIsACallInst(prev) && LLVMGetNumArgOperands(prev) > 0 && LLVMGetOperand(prev, 0) == src;
+}
+
 gb_internal void lb_emit_store(lbProcedure *p, lbValue ptr, lbValue value) {
 	GB_ASSERT(value.value != nullptr);
 
@@ -2270,18 +2296,22 @@ gb_internal void lb_emit_store(lbProcedure *p, lbValue ptr, lbValue value) {
 		GB_ASSERT_MSG(are_types_identical(ca, core_type(value.type)), "%s != %s", type_to_string(a), type_to_string(value.type));
 	}
 
-	if (lb_sizeof(LLVMTypeOf(value.value)) > LB_MAX_STORE_SIZE) {
+	LLVMTypeKind value_kind = LLVMGetTypeKind(LLVMTypeOf(value.value));
+	bool copy_loaded_aggregate = (value_kind == LLVMStructTypeKind || value_kind == LLVMArrayTypeKind) &&
+	                             !lb_copies_aggregates_as_scalars(p) && lb_sizeof(LLVMTypeOf(value.value)) >= 8 &&
+	                             lb_load_of_whole_written_local(value.value);
+	if (lb_sizeof(LLVMTypeOf(value.value)) > LB_MAX_STORE_SIZE || copy_loaded_aggregate) {
 		if (!p->in_multi_assignment && lb_is_plain_load(p->module, value.value)) {
 			LLVMValueRef dst_ptr = ptr.value;
 			LLVMValueRef src_ptr_original = lb_address_of_load_to_read(p, value).value;
 			LLVMValueRef src_ptr = LLVMBuildPointerCast(p->builder, src_ptr_original, LLVMTypeOf(dst_ptr), "");
 
 			lb_emit_memmove(p,
-			                dst_ptr, lb_try_get_alignment(dst_ptr, 1),
+			                dst_ptr, cast(unsigned)lb_known_address_alignment(p->module, dst_ptr, gb_max(cast(u64)lb_try_get_alignment(dst_ptr, 1), cast(u64)type_align_of(a))),
 			                src_ptr, lb_try_get_alignment(src_ptr_original, LLVMGetAlignment(value.value)),
 			                LLVMConstInt(LLVMInt64TypeInContext(p->module->ctx), lb_sizeof(LLVMTypeOf(value.value)), false));
 			return;
-		} else if (LLVMIsConstant(value.value) &&
+		} else if (lb_sizeof(LLVMTypeOf(value.value)) > LB_MAX_STORE_SIZE && LLVMIsConstant(value.value) &&
 		           !lb_const_has_misaligned_pointer(LLVMGetModuleDataLayout(p->module->mod), value.value, 0, cast(u64)type_align_of(value.type))) {
 			if (lb_try_store_sparse_constant(p, ptr.value, a, value.value)) {
 				return;
@@ -2319,10 +2349,11 @@ gb_internal void lb_emit_store(lbProcedure *p, lbValue ptr, lbValue value) {
 			GB_ASSERT_MSG(are_types_identical(a, value.type), "%s != %s", type_to_string(a), type_to_string(value.type));
 		}
 
-		if (lb_copies_aggregates_as_scalars(p) && lb_try_copy_loaded_aggregate(p, ptr.value, value.value)) {
+		if (lb_copies_aggregates_as_scalars(p) && lb_try_copy_loaded_aggregate(p, ptr.value, value.value, cast(unsigned)lb_known_address_alignment(p->module, ptr.value, gb_max(cast(u64)lb_try_get_alignment(ptr.value, 1), cast(u64)type_align_of(a))))) {
 			return;
 		}
 		instr = LLVMBuildStore(p->builder, value.value, ptr.value);
+		lb_raise_access_alignment_to_type(p, instr, ptr.value, a);
 	}
 	if (instr != nullptr) {
 		lb_lower_store_alignment_to_known(p, instr, ptr.value);
@@ -2341,6 +2372,7 @@ gb_internal lbValue lb_emit_load(lbProcedure *p, lbValue value) {
 		GB_ASSERT(vt->kind == Type_MultiPointer);
 		Type *t = vt->MultiPointer.elem;
 		LLVMValueRef v = OdinLLVMBuildLoad(p, lb_type(p->module, t), value.value);
+		lb_raise_access_alignment_to_type(p, v, value.value, t);
 		return lbValue{v, t};
 	} else if (is_type_soa_pointer(value.type)) {
 		return lb_addr_load(p, lb_addr_soa_variable_from_soa_ptr(p, value));
@@ -2349,6 +2381,7 @@ gb_internal lbValue lb_emit_load(lbProcedure *p, lbValue value) {
 	GB_ASSERT_MSG(is_type_pointer(value.type), "%s", type_to_string(value.type));
 	Type *t = type_deref(value.type);
 	LLVMValueRef v = OdinLLVMBuildLoad(p, lb_type(p->module, t), value.value);
+	lb_raise_access_alignment_to_type(p, v, value.value, t);
 
 	return lbValue{v, t};
 }

@@ -87,6 +87,24 @@ gb_internal void lb_mem_copy_non_overlapping(lbProcedure *p, lbValue dst, lbValu
 }
 
 
+gb_internal unsigned lb_typed_pointer_alignment(Type *dst, Type *src) {
+	auto elem_align = [](Type *t) -> i64 {
+		Type *b = base_type(t);
+		if (b->kind == Type_Pointer)      { return type_align_of(b->Pointer.elem); }
+		if (b->kind == Type_MultiPointer) { return type_align_of(b->MultiPointer.elem); }
+		return 1;
+	};
+	i64 a = gb_min(elem_align(dst), elem_align(src));
+	return cast(unsigned)gb_max(a, cast(i64)1);
+}
+
+gb_internal void lb_mem_copy_overlapping_aligned(lbProcedure *p, lbValue dst, lbValue src, lbValue len, unsigned alignment) {
+	dst = lb_emit_conv(p, dst, t_rawptr);
+	src = lb_emit_conv(p, src, t_rawptr);
+	len = lb_emit_conv(p, len, t_int);
+	LLVMBuildMemMove(p->builder, dst.value, alignment, src.value, alignment, len.value);
+}
+
 gb_internal bool lb_can_inline_small_mem_copy(lbProcedure *p, lbValue len) {
 	if (p->is_startup || LLVMIsConstant(len.value)) {
 		return false;
@@ -469,6 +487,15 @@ gb_internal lbProcedure *lb_create_procedure(lbModule *m, Entity *entity, bool i
 	if (ft->ret.kind == lbArg_Indirect) {
 		// return by pointer prepends an sret param
 		offset = 2;
+		if (is_calling_convention_odin(ft->calling_convention) && pt->Proc.results != nullptr) {
+			Type *rt = pt->Proc.results;
+			if (ft->multiple_return_original_type == nullptr) {
+				rt = reduce_tuple_to_single_type(rt);
+			} else {
+				rt = rt->Tuple.variables[rt->Tuple.variables.count-1]->type;
+			}
+			lb_add_proc_attribute_at_index(p, 1, "align", cast(u64)type_align_of(rt));
+		}
 	}
 
 	if (pt->Proc.param_count) {
@@ -504,6 +531,9 @@ gb_internal lbProcedure *lb_create_procedure(lbModule *m, Entity *entity, bool i
 				// NOTE(bill): The caller copies such an argument whenever something could write it during the call.
 				// Stores elsewhere then never force a reload through it, e.g. of a by-value `#soa[]`'s column pointers.
 				lb_add_proc_attribute_at_index(p, offset+parameter_index, "noalias");
+			}
+			if (arg->kind == lbArg_Indirect && !arg->is_byval && is_odin_cc) {
+				lb_add_proc_attribute_at_index(p, offset+parameter_index, "align", cast(u64)type_align_of(e->type));
 			}
 			if (e->flags&EntityFlag_NoCapture) {
 				if (is_type_internally_pointer_like(e->type)) {
@@ -5463,8 +5493,11 @@ gb_internal lbValue lb_build_builtin_proc(lbProcedure *p, Ast *expr, TypeAndValu
 			lbValue src = lb_build_expr(p, ce->args[1]);
 			lbValue len = lb_build_expr(p, ce->args[2]);
 
+			unsigned typed_align = lb_typed_pointer_alignment(dst.type, src.type);
 			if (lb_can_inline_small_mem_copy(p, len)) {
 				lb_mem_copy_small_inline(p, dst, src, len, true);
+			} else if (typed_align > 1 && !lb_uses_fast_isel()) {
+				lb_mem_copy_overlapping_aligned(p, dst, src, len, typed_align);
 			} else {
 				lb_mem_copy_overlapping(p, dst, src, len, false);
 			}
@@ -5476,8 +5509,14 @@ gb_internal lbValue lb_build_builtin_proc(lbProcedure *p, Ast *expr, TypeAndValu
 			lbValue src = lb_build_expr(p, ce->args[1]);
 			lbValue len = lb_build_expr(p, ce->args[2]);
 
+			unsigned typed_align = lb_typed_pointer_alignment(dst.type, src.type);
 			if (lb_can_inline_small_mem_copy(p, len)) {
 				lb_mem_copy_small_inline(p, dst, src, len, false);
+			} else if (typed_align > 1 && !lb_uses_fast_isel()) {
+				dst = lb_emit_conv(p, dst, t_rawptr);
+				src = lb_emit_conv(p, src, t_rawptr);
+				len = lb_emit_conv(p, len, t_int);
+				LLVMBuildMemCpy(p->builder, dst.value, typed_align, src.value, typed_align, len.value);
 			} else {
 				lb_mem_copy_non_overlapping(p, dst, src, len, false);
 			}
