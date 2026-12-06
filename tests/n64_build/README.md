@@ -17,20 +17,23 @@ For normal contributor confidence, use the repository-level orchestrator:
 python3 tests/n64_validate.py quick
 ```
 
-The focused command above remains available when this stage fails. The
-full layer runs it with the selected SDK and does not accept its
-end-to-end skip.
+The focused command above remains available when this stage fails. With
+`N64_VALIDATION_MODE=full` it exits non-zero when any test skipped.
 
 The SDK description tests run the stub tools against an SDK that owns its
 startup, linker script and packaging tools, pin each description diagnostic, and
 check that N64_BUILD.md's copy of libdragon's description runs the built-in one's
 commands.
-The SDK discovery tests cover required files/tools and custom SDKs with absent,
+The SDK discovery tests cover required files/tools, against fixture SDKs of empty
+files, and custom SDKs with absent,
 unrecognized or locally modified version metadata. A stub link driver that
 exits with an error proves the compiler reaches packaging and preserves its
 failure. The end-to-end
 tests use `N64_INST` when it is set, otherwise they use
-`~/n64_toolchain` when that directory exists. Set `ODIN` to select a compiler
+`~/n64_toolchain` when that directory exists. They build crt-less, with
+`-no-crt` and [`n64_embedder.sdk`](../n64_embedder/n64_embedder.sdk), and each
+app imports the [`n64_embedder`](../n64_embedder) package, so the SDK needs its
+packaging tools and headers but no libdragon, newlib, libgcc or crt objects. Set `ODIN` to select a compiler
 binary other than the repository's `odin` executable.
 
 The end-to-end runtime probe test deliberately puts the source, SDK alias, output,
@@ -42,7 +45,7 @@ When `ARES_TEST` names a compatible `ares-test` executable, the same test also
 runs the generated runtime probe ROM through the pinned headless script and checks its
 ordered startup/allocator/cleanup sentinels.
 An additional link test supplies both a prebuilt foreign object and archive and
-checks that the integrated path carries them into libdragon's static link.
+checks that the integrated path carries them into the ROM's static link.
 Foreign-source tests build a package that imports a `.c` file, a VR4300 `.S`
 file, an RSP `.S` file and two `probe.c` files from different directories. They
 check that `-n64-cflags` reaches the compile, that the RSP section symbols link,

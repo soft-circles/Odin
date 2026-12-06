@@ -36,6 +36,10 @@ REQUIRED_SDK_TOOLS = (
 )
 
 
+EMBEDDER = ODIN_ROOT / "tests/n64_embedder"
+EMBEDDER_SDK_TOOLS = ("bin/n64sym", "bin/n64elfcompress", "bin/mkdfs", "bin/n64tool", "bin/ed64romconfig")
+
+
 ROM_LLVM_TOOLS = ("ld.lld", "llvm-strip", "llvm-objdump", "llvm-addr2line")
 CLANG_TARGET_FLAGS = ("--target=mips64-elf", "-march=mips3", "-mabi=o64", "-mno-abicalls", "-fno-pic")
 
@@ -68,12 +72,20 @@ def configured_sdk() -> Path | None:
 	return default.resolve() if default.is_dir() else None
 
 
-def create_app(parent: Path, name: str = "app") -> Path:
+def embed(parent: Path) -> str:
+	"""Copy the n64_embedder package beside the apps in parent and return the import that links it."""
+	if not (parent / "n64_embedder").is_dir():
+		shutil.copytree(EMBEDDER, parent / "n64_embedder")
+	return "@(require) import \"../n64_embedder\"\n\n"
+
+
+def create_app(parent: Path, name: str = "app", embedder: bool = False) -> Path:
 	app = parent / name
 	app.mkdir(parents=True)
 	(app / "main.odin").write_text(
 		"package n64_build_fixture\n\n"
-		"main :: proc() {}\n",
+		+ (embed(parent) if embedder else "")
+		+ "main :: proc() {}\n",
 		encoding="utf-8",
 	)
 	return app
@@ -125,16 +137,14 @@ def run_check(app: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
 	)
 
 
-def create_foreign_source_app(parent: Path, name: str) -> Path:
+def create_foreign_source_app(parent: Path, name: str, embedder: bool = False) -> Path:
 	"""A package that foreign-imports a C source, a VR4300 .S source and an RSP .S source."""
 	app = parent / name
 	(app / "other").mkdir(parents=True)
 	(app / "helper.c").write_text(
 		"#include <rsp.h>\n"
 		"#include <inttypes.h>\n"
-		"#include <stdio.h>\n"
 		"_Static_assert(INT_FAST16_MAX == 0x7fffffff, \"GCC's int_fast16_t is int\");\n"
-		"int helper_format(char *text) { return snprintf(text, 32, \"%\" PRId32 \" %ld\", INT32_C(1), INT32_MAX); }\n"
 		"#ifndef FROM_CFLAGS\n"
 		"#error FROM_CFLAGS must come from -n64-cflags\n"
 		"#endif\n"
@@ -153,7 +163,8 @@ def create_foreign_source_app(parent: Path, name: str) -> Path:
 	shutil.copy2(ODIN_ROOT / "tests/rsp_asm/vector-reference.S", app / "rsp_vector.S")
 	(app / "main.odin").write_text(
 		"package foreign_sources\n\n"
-		"foreign import lib {\"helper.c\", \"vr4300.S\", \"rsp_vector.S\"}\n"
+		+ (embed(parent) if embedder else "")
+		+ "foreign import lib {\"helper.c\", \"vr4300.S\", \"rsp_vector.S\"}\n"
 		"foreign import probes {\"probe.c\", \"other/probe.c\"}\n\n"
 		"@(default_calling_convention=\"c\")\n"
 		"foreign lib {\n"
@@ -176,10 +187,26 @@ def create_foreign_source_app(parent: Path, name: str) -> Path:
 	return app
 
 
-def make_sdk_facade(parent: Path, source: Path) -> Path:
-	"""Link the required SDK inputs without requiring version metadata."""
+def make_sdk_fixture(parent: Path, runtimes: int = 1) -> Path:
+	"""Touch the files and tools the built-in libdragon description requires, with runtimes GCC runtime directories."""
+	root = parent / "sdk fixture"
+	for relative in (*REQUIRED_SDK_FILES, *REQUIRED_SDK_TOOLS):
+		path = root / relative
+		path.parent.mkdir(parents=True, exist_ok=True)
+		path.touch(mode=0o755 if relative in REQUIRED_SDK_TOOLS else 0o644)
+	(root / GCC_RUNTIME).mkdir(parents=True)
+	for index in range(runtimes):
+		runtime = root / GCC_RUNTIME / f"13.2.{index}"
+		runtime.mkdir()
+		for name in ("crti.o", "crtbegin.o", "crtend.o", "crtn.o", "libgcc.a"):
+			(runtime / name).touch()
+	return root
+
+
+def make_tool_facade(parent: Path, source: Path) -> Path:
+	"""Link the packaging tools n64_embedder.sdk names and the SDK's headers, and nothing else."""
 	root = parent / "sdk facade"
-	for relative in (*REQUIRED_SDK_FILES, *REQUIRED_SDK_TOOLS, GCC_RUNTIME):
+	for relative in (*EMBEDDER_SDK_TOOLS, "mips64-elf/include"):
 		destination = root / relative
 		destination.parent.mkdir(parents=True, exist_ok=True)
 		destination.symlink_to(source / relative)
@@ -385,10 +412,7 @@ class N64SdkDiscoveryTests(unittest.TestCase):
 				self.assertFalse((self.app / "app.z64").exists())
 
 	def test_missing_required_sdk_file_is_named(self):
-		source = configured_sdk()
-		if source is None or not all((source / path).exists() for path in (*REQUIRED_SDK_FILES, *REQUIRED_SDK_TOOLS)):
-			self.skipTest("a complete N64 SDK is required for the SDK fixture")
-		sdk = make_sdk_facade(self.root, source)
+		sdk = make_sdk_fixture(self.root)
 		(sdk / "mips64-elf/lib/n64.ld").unlink()
 
 		result = run_build(self.app, f"-n64-inst:{sdk}")
@@ -398,17 +422,9 @@ class N64SdkDiscoveryTests(unittest.TestCase):
 		self.assertIn("mips64-elf/lib/n64.ld", result.stdout)
 
 	def test_a_missing_or_ambiguous_gcc_runtime_is_named(self):
-		source = configured_sdk()
-		if source is None or not all((source / path).exists() for path in (*REQUIRED_SDK_FILES, *REQUIRED_SDK_TOOLS)):
-			self.skipTest("a complete N64 SDK is required for the SDK fixture")
-		versions = [entry for entry in (source / GCC_RUNTIME).iterdir() if (entry / "crtbegin.o").is_file()]
-		for runtimes in ([], [versions[0], versions[0]]):
-			with self.subTest(runtimes=len(runtimes)):
-				sdk = make_sdk_facade(self.root / f"{len(runtimes)} runtimes", source)
-				(sdk / GCC_RUNTIME).unlink()
-				(sdk / GCC_RUNTIME).mkdir()
-				for index, runtime in enumerate(runtimes):
-					(sdk / GCC_RUNTIME / f"{runtime.name}.{index}").symlink_to(runtime, target_is_directory=True)
+		for runtimes in (0, 2):
+			with self.subTest(runtimes=runtimes):
+				sdk = make_sdk_fixture(self.root / f"{runtimes} runtimes", runtimes)
 
 				result = run_build(self.app, f"-n64-inst:{sdk}")
 
@@ -416,12 +432,8 @@ class N64SdkDiscoveryTests(unittest.TestCase):
 				self.assertIn("needs exactly one GCC runtime", result.stdout)
 
 	def test_non_executable_sdk_tool_is_named(self):
-		source = configured_sdk()
-		if source is None or not all((source / path).exists() for path in (*REQUIRED_SDK_FILES, *REQUIRED_SDK_TOOLS)):
-			self.skipTest("a complete N64 SDK is required for the SDK fixture")
-		sdk = make_sdk_facade(self.root, source)
+		sdk = make_sdk_fixture(self.root)
 		tool = sdk / "bin/n64sym"
-		tool.unlink()
 		tool.write_text("not executable\n", encoding="utf-8")
 		tool.chmod(0o644)
 
@@ -432,10 +444,7 @@ class N64SdkDiscoveryTests(unittest.TestCase):
 		self.assertIn("bin/n64sym", result.stdout)
 
 	def test_mkdfs_is_required_only_when_assets_are_requested(self):
-		source = configured_sdk()
-		if source is None or not all((source / path).exists() for path in (*REQUIRED_SDK_FILES, *REQUIRED_SDK_TOOLS)):
-			self.skipTest("a complete N64 SDK is required for the SDK fixture")
-		sdk = make_sdk_facade(self.root, source)
+		sdk = make_sdk_fixture(self.root)
 		assets = self.root / "assets with spaces"
 		assets.mkdir()
 		(assets / "message.txt").write_text("asset payload", encoding="utf-8")
@@ -447,10 +456,7 @@ class N64SdkDiscoveryTests(unittest.TestCase):
 		self.assertIn("bin/mkdfs", result.stdout)
 
 	def test_n64metadata_is_required_only_when_metadata_is_requested(self):
-		source = configured_sdk()
-		if source is None or not all((source / path).exists() for path in (*REQUIRED_SDK_FILES, *REQUIRED_SDK_TOOLS)):
-			self.skipTest("a complete N64 SDK is required for the SDK fixture")
-		sdk = make_sdk_facade(self.root, source)
+		sdk = make_sdk_fixture(self.root)
 		metadata = self.root / "metadata with spaces.ini"
 		metadata.write_text("[meta]\nname = Tool Test\n", encoding="utf-8")
 
@@ -1501,13 +1507,16 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		if os.environ.get("N64_VALIDATION_MODE") == "quick":
 			raise unittest.SkipTest("end-to-end SDK builds are disabled in quick validation")
 		cls.sdk = configured_sdk()
-		if cls.sdk is None or not (cls.sdk / "mips64-elf/lib/n64.ld").is_file():
+		if cls.sdk is None or not (cls.sdk / "include/n64.mk").is_file():
 			raise unittest.SkipTest("set N64_INST to run N64 end-to-end build tests")
 
 	def setUp(self):
 		self.temporary = tempfile.TemporaryDirectory(prefix="odin n64 build test ")
 		self.addCleanup(self.temporary.cleanup)
 		self.root = Path(self.temporary.name)
+
+	def build(self, app: Path, *arguments: str, **options) -> subprocess.CompletedProcess[str]:
+		return run_build(app, "-no-crt", f"-n64-sdk:{EMBEDDER / 'n64_embedder.sdk'}", *arguments, **options)
 
 	def test_foreign_objects_and_archives_are_preserved_for_libdragon_linking(self):
 		app = self.root / "foreign inputs"
@@ -1543,7 +1552,8 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		)
 		(app / "main.odin").write_text(
 			"package foreign_inputs\n\n"
-			"foreign import object_lib \"object.o\"\n"
+			+ embed(self.root)
+			+ 			"foreign import object_lib \"object.o\"\n"
 			"foreign import archive_lib \"helpers.a\"\n\n"
 			"foreign object_lib { object_data: i32; object_value :: proc \"c\" (p: ^i32) -> i32 --- }\n"
 			"foreign archive_lib { archive_value :: proc \"c\" () -> i32 --- }\n\n"
@@ -1556,16 +1566,16 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		)
 
 		output = app / "foreign-inputs.z64"
-		result = run_build(app, "-o:speed", f"-n64-inst:{self.sdk}", f"-out:{output}")
+		result = self.build(app, "-o:speed", f"-n64-inst:{self.sdk}", f"-out:{output}")
 
 		self.assertEqual(result.returncode, 0, result.stdout)
 		self.assertEqual(output.read_bytes()[:4], bytes.fromhex("80371240"))
 
 	def test_foreign_c_and_assembly_sources_are_compiled_with_n64_cflags(self):
-		app = create_foreign_source_app(self.root, "foreign sources")
+		app = create_foreign_source_app(self.root, "foreign sources", embedder=True)
 		output = app / "sources.z64"
 
-		result = run_build(
+		result = self.build(
 			app,
 			f"-n64-inst:{self.sdk}",
 			f"-out:{output}",
@@ -1615,7 +1625,8 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		)
 		(app / "main.odin").write_text(
 			"package rsp_names\n\n"
-			"foreign import lib {\"helper.c\", \"rsp-café.S\"}\n\n"
+			+ embed(self.root)
+			+ 			"foreign import lib {\"helper.c\", \"rsp-café.S\"}\n\n"
 			"@(default_calling_convention=\"c\")\n"
 			"foreign lib { keep_lib_linked :: proc() -> rawptr --- }\n\n"
 			"main :: proc() {\n"
@@ -1626,7 +1637,7 @@ class N64EndToEndBuildTests(unittest.TestCase):
 			encoding="utf-8",
 		)
 
-		result = run_build(app, f"-n64-inst:{self.sdk}", f"-out:{app / 'names.z64'}", "-keep-temp-files")
+		result = self.build(app, f"-n64-inst:{self.sdk}", f"-out:{app / 'names.z64'}", "-keep-temp-files")
 
 		self.assertEqual(result.returncode, 0, result.stdout)
 		self.assert_wraps_rsp_sections(app / "names.n64-build" / "foreign", "1-rsp-café", "rsp-café")
@@ -1653,11 +1664,11 @@ class N64EndToEndBuildTests(unittest.TestCase):
 			self.assertEqual(values[f"{stem}_{section}_size"], (len(expected), "A"))
 
 	def test_inherited_gcc_environment_does_not_reach_foreign_source_compiles(self):
-		app = create_foreign_source_app(self.root, "gcc environment")
+		app = create_foreign_source_app(self.root, "gcc environment", embedder=True)
 		output = app / "environment.z64"
 		dependencies = self.root / "inherited dependencies.d"
 
-		result = run_build(
+		result = self.build(
 			app,
 			f"-n64-inst:{self.sdk}",
 			f"-out:{output}",
@@ -1670,10 +1681,10 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		self.assertFalse(dependencies.exists(), result.stdout)
 
 	def test_foreign_source_compile_failure_fails_the_build_and_keeps_intermediates(self):
-		app = create_foreign_source_app(self.root, "failing foreign sources")
+		app = create_foreign_source_app(self.root, "failing foreign sources", embedder=True)
 		output = app / "must-not-exist.z64"
 
-		result = run_build(app, f"-n64-inst:{self.sdk}", f"-out:{output}")
+		result = self.build(app, f"-n64-inst:{self.sdk}", f"-out:{output}")
 
 		self.assertNotEqual(result.returncode, 0, result.stdout)
 		self.assertFalse(output.exists(), result.stdout)
@@ -1682,21 +1693,21 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		self.assertIn("intermediates were retained", result.stdout)
 
 	def test_foreign_sources_leave_no_intermediates_without_keep_temp_files(self):
-		app = create_foreign_source_app(self.root, "clean foreign sources")
+		app = create_foreign_source_app(self.root, "clean foreign sources", embedder=True)
 		output = app / "clean.z64"
 
-		result = run_build(app, f"-n64-inst:{self.sdk}", f"-out:{output}", "-n64-cflags:-DFROM_CFLAGS=1")
+		result = self.build(app, f"-n64-inst:{self.sdk}", f"-out:{output}", "-n64-cflags:-DFROM_CFLAGS=1")
 
 		self.assertEqual(result.returncode, 0, result.stdout)
 		self.assertTrue(output.is_file(), result.stdout)
 		self.assertFalse((app / "clean.n64-build").exists(), result.stdout)
 
 	def test_rom_link_requires_the_llvm_tools(self):
-		app = create_app(self.root, "rom without llvm")
+		app = create_app(self.root, "rom without llvm", embedder=True)
 		empty = self.root / "no llvm"
 		empty.mkdir()
 
-		result = run_build(app, f"-n64-inst:{self.sdk}", f"-out:{app / 'must-not-exist.z64'}",
+		result = self.build(app, f"-n64-inst:{self.sdk}", f"-out:{app / 'must-not-exist.z64'}",
 		                   extra_env={"ODIN_N64_LLVM_BIN": str(empty)})
 
 		self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -1704,10 +1715,10 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		self.assertFalse((app / "must-not-exist.n64-build").exists(), result.stdout)
 
 	def test_foreign_source_requires_the_llvm_clang(self):
-		app = create_foreign_source_app(self.root, "foreign sources without clang")
+		app = create_foreign_source_app(self.root, "foreign sources without clang", embedder=True)
 		llvm = fake_llvm_bindir(self.root, "rom tools only", ROM_LLVM_TOOLS)
 
-		result = run_build(app, f"-n64-inst:{self.sdk}", f"-out:{app / 'must-not-exist.z64'}", "-n64-cflags:-DFROM_CFLAGS=1",
+		result = self.build(app, f"-n64-inst:{self.sdk}", f"-out:{app / 'must-not-exist.z64'}", "-n64-cflags:-DFROM_CFLAGS=1",
 		                   extra_env={"ODIN_N64_LLVM_BIN": str(llvm)})
 
 		self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -1716,10 +1727,10 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		self.assertFalse((app / "must-not-exist.n64-build").exists(), result.stdout)
 
 	def test_rsp_source_requires_the_llvm_tools(self):
-		app = create_foreign_source_app(self.root, "rsp without llvm-objcopy")
+		app = create_foreign_source_app(self.root, "rsp without llvm-objcopy", embedder=True)
 		llvm = fake_llvm_bindir(self.root, "no llvm-objcopy", (*ROM_LLVM_TOOLS, "clang"))
 
-		result = run_build(app, f"-n64-inst:{self.sdk}", f"-out:{app / 'must-not-exist.z64'}", "-n64-cflags:-DFROM_CFLAGS=1",
+		result = self.build(app, f"-n64-inst:{self.sdk}", f"-out:{app / 'must-not-exist.z64'}", "-n64-cflags:-DFROM_CFLAGS=1",
 		                   extra_env={"ODIN_N64_LLVM_BIN": str(llvm)})
 
 		self.assertNotEqual(result.returncode, 0, result.stdout)
@@ -1732,20 +1743,21 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		odin_root.mkdir()
 		for name in ("base", "core", "shared", "vendor", "misc"):
 			(odin_root / name).symlink_to(ODIN_ROOT / name, target_is_directory=True)
-		bundled = make_sdk_facade(self.root, self.sdk)
-		(bundled / "mips64-elf/include").symlink_to(self.sdk / "mips64-elf/include", target_is_directory=True)
+		bundled = make_tool_facade(self.root, self.sdk)
+		shutil.copy2(EMBEDDER / "n64_embedder.sdk", bundled / "odin-n64.sdk")
+		shutil.copy2(EMBEDDER / "n64_embedder.ld", bundled / "n64_embedder.ld")
 		bundled.rename(odin_root / "n64")
 		self.assertEqual(list((odin_root / "n64/bin").glob("mips64-elf-*")), [])
-		app = create_foreign_source_app(self.root, "microcode without gcc")
+		app = create_foreign_source_app(self.root, "microcode without gcc", embedder=True)
 		output = app / "microcode.z64"
 
-		result = run_build(app, f"-out:{output}", "-n64-cflags:-DFROM_CFLAGS=1", extra_env={"ODIN_ROOT": str(odin_root)})
+		result = run_build(app, "-no-crt", f"-out:{output}", "-n64-cflags:-DFROM_CFLAGS=1", extra_env={"ODIN_ROOT": str(odin_root)})
 
 		self.assertEqual(result.returncode, 0, result.stdout)
 		self.assertEqual(output.read_bytes()[:4], bytes.fromhex("80371240"))
 
 	def test_failing_llvm_tools_stop_the_build_before_a_rom(self):
-		app = create_foreign_source_app(self.root, "rsp with failing llvm")
+		app = create_foreign_source_app(self.root, "rsp with failing llvm", embedder=True)
 		failing = self.root / "failing llvm"
 		failing.mkdir()
 		for name in ("clang", "ld.lld", "llvm-objcopy"):
@@ -1753,16 +1765,16 @@ class N64EndToEndBuildTests(unittest.TestCase):
 			(failing / name).chmod(0o755)
 		output = app / "must-not-exist.z64"
 
-		result = run_build(app, f"-n64-inst:{self.sdk}", f"-out:{output}", extra_env={"ODIN_N64_LLVM_BIN": str(failing)})
+		result = self.build(app, f"-n64-inst:{self.sdk}", f"-out:{output}", extra_env={"ODIN_N64_LLVM_BIN": str(failing)})
 
 		self.assertNotEqual(result.returncode, 0, result.stdout)
 		self.assertFalse(output.exists(), result.stdout)
 
 	def test_inherited_n64_toolchain_override_does_not_escape_validated_sdk(self):
-		app = create_app(self.root, "sanitized environment app")
+		app = create_app(self.root, "sanitized environment app", embedder=True)
 		output = app / "sanitized.z64"
 
-		result = run_build(
+		result = self.build(
 			app,
 			f"-n64-inst:{self.sdk}",
 			f"-out:{output}",
@@ -1776,15 +1788,15 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		self.assertTrue(output.is_file(), result.stdout)
 
 	def test_failing_packaging_tool_fails_the_build_and_keeps_intermediates(self):
-		sdk = make_sdk_facade(self.root, self.sdk)
+		sdk = make_tool_facade(self.root, self.sdk)
 		tool = sdk / "bin/n64sym"
 		tool.unlink()
 		tool.write_text("#!/bin/sh\nexit 19\n", encoding="utf-8")
 		tool.chmod(0o755)
-		app = create_app(self.root, "failing packaging app")
+		app = create_app(self.root, "failing packaging app", embedder=True)
 		output = app / "must-not-exist.z64"
 
-		result = run_build(app, f"-n64-inst:{sdk}", f"-out:{output}")
+		result = self.build(app, f"-n64-inst:{sdk}", f"-out:{output}")
 
 		self.assertNotEqual(result.returncode, 0, result.stdout)
 		self.assertFalse(output.exists(), result.stdout)
@@ -1792,7 +1804,7 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		self.assertIn("intermediates were retained", result.stdout)
 
 	def test_n64_pack_replaces_the_sdk_packaging_tools(self):
-		sdk = make_sdk_facade(self.root, self.sdk)
+		sdk = make_tool_facade(self.root, self.sdk)
 		for tool in ("ed64romconfig", "n64elfcompress", "n64tool"):
 			(sdk / "bin" / tool).unlink()
 		log = self.root / "pack calls.txt"
@@ -1806,13 +1818,13 @@ class N64EndToEndBuildTests(unittest.TestCase):
 			encoding="utf-8",
 		)
 		pack.chmod(0o755)
-		app = create_app(self.root, "pack app")
+		app = create_app(self.root, "pack app", embedder=True)
 		assets = app / "assets"
 		assets.mkdir()
 		(assets / "message.txt").write_bytes(b"ODIN_N64_PACK_ASSET")
 		output = app / "packed.z64"
 
-		result = run_build(app, f"-n64-inst:{sdk}", f"-n64-assets:{assets}", f"-n64-pack:{pack}", f"-out:{output}")
+		result = self.build(app, f"-n64-inst:{sdk}", f"-n64-assets:{assets}", f"-n64-pack:{pack}", f"-out:{output}")
 
 		self.assertEqual(result.returncode, 0, result.stdout)
 		self.assertIn(b"ODIN_N64_PACK_ASSET", output.read_bytes())
@@ -1824,7 +1836,7 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		pack.write_text("#!/bin/sh\n", encoding="utf-8")
 		pack.chmod(0o644)
 
-		result = run_build(create_app(self.root, "pack app"), f"-n64-inst:{self.sdk}", f"-n64-pack:{pack}")
+		result = self.build(create_app(self.root, "pack app", embedder=True), f"-n64-inst:{self.sdk}", f"-n64-pack:{pack}")
 
 		self.assertNotEqual(result.returncode, 0, result.stdout)
 		self.assertIn("-n64-pack must name an executable", result.stdout)
@@ -1837,8 +1849,8 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		}
 		for name, (option, diagnostic) in cases.items():
 			with self.subTest(name=name):
-				app = create_app(self.root, name)
-				result = run_build(app, f"-n64-inst:{self.sdk}", option)
+				app = create_app(self.root, name, embedder=True)
+				result = self.build(app, f"-n64-inst:{self.sdk}", option)
 				self.assertNotEqual(result.returncode, 0, result.stdout)
 				self.assertIn(diagnostic, result.stdout)
 
@@ -1846,12 +1858,13 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		app = self.root / "odin runtime source"
 		app.mkdir()
 		shutil.copy2(ODIN_ROOT / "tests/n64_runtime/runtime.odin", app / "runtime.odin")
+		embed(self.root)
 		sdk_alias = self.root / "libdragon sdk"
 		sdk_alias.symlink_to(self.sdk, target_is_directory=True)
 		output = self.root / "rom output" / "runtime result.z64"
 		output.parent.mkdir()
 
-		result = run_build(
+		result = self.build(
 			app,
 			f"-n64-inst:{sdk_alias}",
 			f"-out:{output}",
@@ -1894,7 +1907,7 @@ class N64EndToEndBuildTests(unittest.TestCase):
 			self.assertIn("ODIN_N64_RUNTIME_CLEANUP:v2", headless.stdout)
 
 	def test_metadata_and_raw_assets_are_packaged_with_header_options(self):
-		app = create_app(self.root, "metadata and dfs app")
+		app = create_app(self.root, "metadata and dfs app", embedder=True)
 		assets = app / "raw assets with spaces"
 		assets.mkdir()
 		asset_payload = b"ODIN_N64_DFS_ASSET_PAYLOAD_V02"
@@ -1918,7 +1931,7 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		)
 		output = metadata_source / "configured output.z64"
 
-		result = run_build(
+		result = self.build(
 			app,
 			f"-n64-inst:{self.sdk}",
 			f"-out:{output}",
@@ -1958,15 +1971,15 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		sdk.mkdir()
 		for entry in self.sdk.iterdir():
 			(sdk / entry.name).symlink_to(entry, target_is_directory=entry.is_dir())
-		app = create_app(self.root, "spaced sdk app")
+		app = create_app(self.root, "spaced sdk app", embedder=True)
 		# Same file name in both builds: the output stem names the LLVM module.
 		output = self.root / "spaced sdk output" / "rom.z64"
 		reference = self.root / "reference output" / "rom.z64"
 		output.parent.mkdir()
 		reference.parent.mkdir()
 
-		result = run_build(app, f"-n64-inst:{sdk}", f"-out:{output}", "-keep-temp-files")
-		baseline = run_build(app, f"-n64-inst:{self.sdk}", f"-out:{reference}")
+		result = self.build(app, f"-n64-inst:{sdk}", f"-out:{output}", "-keep-temp-files")
+		baseline = self.build(app, f"-n64-inst:{self.sdk}", f"-out:{reference}")
 
 		self.assertEqual(result.returncode, 0, result.stdout)
 		self.assertEqual(baseline.returncode, 0, baseline.stdout)
@@ -1978,22 +1991,22 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		self.assertEqual(output.read_bytes(), reference.read_bytes())
 
 	def test_a_dangling_n64sym_facade_link_from_an_earlier_build_is_replaced(self):
-		app = create_app(self.root, "dangling facade app")
+		app = create_app(self.root, "dangling facade app", embedder=True)
 		output = app / "rom.z64"
 		stale = app / "rom.n64-build/n64sym/bin/mips64-elf-objdump"
 		stale.parent.mkdir(parents=True)
 		stale.symlink_to(self.root / "removed llvm/llvm-objdump")
 
-		result = run_build(app, f"-n64-inst:{self.sdk}", f"-out:{output}")
+		result = self.build(app, f"-n64-inst:{self.sdk}", f"-out:{output}")
 
 		self.assertEqual(result.returncode, 0, result.stdout)
 		self.assertFalse((app / "rom.n64-build").exists(), result.stdout)
 
 	def test_extra_linker_flags_reach_the_sdk_link(self):
-		app = create_app(self.root, "extra linker flags app")
+		app = create_app(self.root, "extra linker flags app", embedder=True)
 		output = app / "flags.z64"
 
-		result = run_build(
+		result = self.build(
 			app,
 			f"-n64-inst:{self.sdk}",
 			f"-out:{output}",
@@ -2020,14 +2033,15 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		app = self.root / "clean runtime sample"
 		app.mkdir()
 		shutil.copy2(ODIN_ROOT / "tests/n64_runtime/runtime.odin", app / "runtime.odin")
+		embed(self.root)
 		output = app / "runtime.z64"
 
-		result = run_build(app, f"-n64-inst:{self.sdk}", f"-out:{output}")
+		result = self.build(app, f"-n64-inst:{self.sdk}", f"-out:{output}")
 
 		self.assertEqual(result.returncode, 0, result.stdout)
 		self.assertEqual(output.read_bytes()[:4], bytes.fromhex("80371240"))
 		first_rom = output.read_bytes()
-		repeated = run_build(app, f"-n64-inst:{self.sdk}", f"-out:{output}")
+		repeated = self.build(app, f"-n64-inst:{self.sdk}", f"-out:{output}")
 		self.assertEqual(repeated.returncode, 0, repeated.stdout)
 		self.assertEqual(output.read_bytes(), first_rom)
 		application_files = {
@@ -2037,11 +2051,11 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		self.assertEqual(application_files, {"runtime.odin"})
 
 	def test_extensionless_explicit_output_gains_z64_extension(self):
-		app = create_app(self.root, "extensionless output app")
+		app = create_app(self.root, "extensionless output app", embedder=True)
 		requested = app / "named-rom"
 		expected = app / "named-rom.z64"
 
-		result = run_build(app, f"-n64-inst:{self.sdk}", f"-out:{requested}")
+		result = self.build(app, f"-n64-inst:{self.sdk}", f"-out:{requested}")
 
 		self.assertEqual(result.returncode, 0, result.stdout)
 		self.assertFalse(requested.exists())
@@ -2049,10 +2063,10 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		self.assertEqual(expected.read_bytes()[:4], bytes.fromhex("80371240"))
 
 	def test_default_output_is_named_after_the_package_directory_with_z64_extension(self):
-		app = create_app(self.root, "default output app")
+		app = create_app(self.root, "default output app", embedder=True)
 		expected = app / "default output app.z64"
 
-		result = run_build(app, sdk_env=self.sdk)
+		result = self.build(app, sdk_env=self.sdk)
 
 		self.assertEqual(result.returncode, 0, result.stdout)
 		self.assertTrue(expected.is_file(), result.stdout)
@@ -2064,15 +2078,19 @@ class N64EndToEndBuildTests(unittest.TestCase):
 		self.assertFalse(leftovers, f"unexpected intermediates without -keep-temp-files: {leftovers}")
 
 	def test_title_defaults_to_the_package_directory_not_the_output_name(self):
-		app = create_app(self.root, "title default app")
+		app = create_app(self.root, "title default app", embedder=True)
 		output = self.root / "renamed output" / "rom.z64"
 		output.parent.mkdir()
 
-		result = run_build(app, f"-n64-inst:{self.sdk}", f"-out:{output}")
+		result = self.build(app, f"-n64-inst:{self.sdk}", f"-out:{output}")
 
 		self.assertEqual(result.returncode, 0, result.stdout)
 		self.assertEqual(output.read_bytes()[0x20:0x34].rstrip(b" \0"), b"title default app")
 
 
 if __name__ == "__main__":
-	unittest.main(verbosity=2)
+	result = unittest.main(verbosity=2, exit=False).result
+	if os.environ.get("N64_VALIDATION_MODE") == "full" and result.skipped:
+		names = "\n".join(f"  {test.id()}: {reason}" for test, reason in result.skipped)
+		sys.exit(f"full validation runs every test, but these skipped:\n{names}")
+	sys.exit(not result.wasSuccessful())
