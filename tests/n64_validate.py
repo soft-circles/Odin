@@ -41,6 +41,7 @@ def quick_stages(artifacts: Path = Path("/artifacts")) -> list[Stage]:
         Stage("matrix multiply-add lowering", (PYTHON, "tests/n64_mul_add/test_mul_add.py"), environment=environment),
         Stage("float min/max lowering", (PYTHON, "tests/n64_float_min_max/test_float_min_max.py"), environment=environment),
         Stage("small data through $gp", (PYTHON, "tests/n64_gp_small_data/test_gp_small_data.py"), environment=environment),
+        Stage("procedures in their own sections", (PYTHON, "tests/n64_function_sections/test_function_sections.py"), environment=environment),
         Stage("float abs lowering", (PYTHON, "tests/n64_float_abs/test_float_abs.py"), environment=environment),
         Stage("bounds-check elision safety", (PYTHON, "tests/n64_bounds_check/test_bounds_check.py"), environment=environment),
         Stage("RSP artifact CLI", (PYTHON, "tests/rsp_asm/test_rsp_asm.py")),

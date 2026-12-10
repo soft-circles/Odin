@@ -1,4 +1,8 @@
 // #define NO_ARRAY_BOUNDS_CHECK
+#if !defined(_WIN32)
+// Ahead of gb.h, whose `cast` macro LLVM's C++ headers cannot take; Windows builds link LLVM's C API alone.
+#include <llvm/Target/TargetMachine.h>
+#endif
 #include "common.cpp"
 #include "timings.cpp"
 #include "tokenizer.cpp"

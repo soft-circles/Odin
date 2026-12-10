@@ -3955,6 +3955,13 @@ gb_internal bool lb_generate_code(lbGenerator *gen) {
 			LLVMTargetMachineOptionsSetCodeModel(options, code_mode);
 			target_machine = LLVMCreateTargetMachineWithOptions(target, target_triple, options);
 			LLVMDisposeTargetMachineOptions(options);
+		#if !defined(GB_SYSTEM_WINDOWS)
+			if (build_context.metrics.os == TargetOs_n64) {
+				// LLVM's C API has no -function-sections: each procedure and its jump tables get sections of their own,
+				// so the ROM link's --gc-sections drops a procedure nothing calls.
+				reinterpret_cast<llvm::TargetMachine *>(target_machine)->Options.FunctionSections = true;
+			}
+		#endif
 		} else {
 			target_machine = LLVMCreateTargetMachine(
 				target, target_triple, (const char *)llvm_cpu.text,
