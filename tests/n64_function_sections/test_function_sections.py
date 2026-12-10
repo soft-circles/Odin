@@ -41,7 +41,7 @@ class FunctionSections(unittest.TestCase):
         self.assertEqual(section_of(self.asm, "unused"), ".text.unused")
 
     def test_jump_table_goes_with_its_procedure(self):
-        table = re.search(r"^(\$JTI\d+_\d+):", self.asm, re.M)
+        table = re.search(r"^((?:\$|\.L)JTI\d+_\d+):", self.asm, re.M)
         self.assertIsNotNone(table, "dispatch's switch built no jump table")
         self.assertEqual(section_of(self.asm, table[1]), ".rodata.dispatch")
 
