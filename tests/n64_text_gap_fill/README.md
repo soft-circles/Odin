@@ -10,5 +10,9 @@ libdragon SDK; `ODIN` selects the compiler under test, and the fork's `ld.lld` c
 
 - the gap still ends at `0x80001000`, sections from the code after it fill it, and none of the sections left there
   would still fit;
-- a script without `__odin_n64_fill`, `n64_embedder.ld`, links once and writes no `odin-n64.ld`;
+- every section in the gap sat between `__odin_n64_fill_from` and `__odin_n64_fill_to` in the first link's map, kept
+  as `odin-n64.first.map`;
+- a script without `__odin_n64_fill`, `n64_embedder.ld`, links once and writes no `odin-n64.ld` or
+  `odin-n64.first.map`;
+- a script that marks two gaps fails the build;
 - a gap whose end moves with what fills it, `. = . + 0x200;`, fails the build.

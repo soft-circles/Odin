@@ -42,6 +42,10 @@ def sections_between(entries, start, end):
 	        if indent == 8 and ":(" in text and size > 0 and start <= address < end]
 
 
+def names_between(entries, start, end):
+	return {text for address, size, _, indent, text in entries if indent == 8 and ":(" in text and size > 0 and start <= address < end}
+
+
 class TextGapFill(unittest.TestCase):
 	@classmethod
 	def setUpClass(cls):
@@ -77,11 +81,23 @@ class TextGapFill(unittest.TestCase):
 		filled = max(address + size for address, size, _ in placed)
 		for address, size, align in sections_between(entries, symbol(entries, "__odin_n64_fill_from"), symbol(entries, "__odin_n64_fill_to")):
 			self.assertGreater(-(-filled // align) * align + size, end, f"the section at {address:#x} of {size} bytes still fits the gap")
+		first = map_entries((build / "odin-n64.first.map").read_text())
+		region = names_between(first, symbol(first, "__odin_n64_fill_from"), symbol(first, "__odin_n64_fill_to"))
+		self.assertLessEqual(names_between(entries, start, end), region)
 
 	def test_a_script_without_a_gap_links_once(self):
 		result, build = self.build(ROOT / "tests/n64_embedder/n64_embedder.sdk")
 		self.assertEqual(result.returncode, 0, result.stdout)
 		self.assertFalse((build / "odin-n64.ld").exists())
+		self.assertFalse((build / "odin-n64.first.map").exists())
+
+	def test_a_script_that_marks_two_gaps_fails_the_build(self):
+		script = (HERE / "gap.ld").read_text().replace("__odin_n64_fill_end = .;", "__odin_n64_fill_end = .;\n\t\t__odin_n64_fill = .;")
+		(self.root / "twice.ld").write_text(script)
+		(self.root / "twice.sdk").write_text((HERE / "gap.sdk").read_text().replace("{dir}/gap.ld", "{dir}/twice.ld"))
+		result, _ = self.build(self.root / "twice.sdk")
+		self.assertNotEqual(result.returncode, 0, result.stdout)
+		self.assertIn("marks more than one gap", result.stdout)
 
 	def test_a_gap_whose_end_moves_with_what_fills_it_fails_the_build(self):
 		script = (HERE / "gap.ld").read_text().replace(f". = {GAP_END:#x};", ". = . + 0x200;")
