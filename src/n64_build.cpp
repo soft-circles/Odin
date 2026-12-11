@@ -837,6 +837,7 @@ struct N64Intermediates {
 	String dso;      // one directory per -n64-dso module, holding its linked ELF and map
 	String externs;  // n64dso-extern's list of the symbols the modules import from the ROM
 	String msym;     // n64dso-msym's table of the ROM's symbols the modules import
+	String filled;   // the linker script with the sections chosen to fill its gap, for the second link
 };
 
 typedef Array<char const *> N64Argv;
@@ -935,6 +936,7 @@ gb_internal bool n64_init_intermediates(N64Intermediates *out, String const &out
 	out->dso      = n64_path_join(a, out->dir, STR_LIT("dso"));
 	out->externs  = n64_path_join(a, out->dir, STR_LIT("odin-n64.externs"));
 	out->msym     = n64_path_join(a, out->dir, STR_LIT("odin-n64.msym"));
+	out->filled   = n64_path_join(a, out->dir, STR_LIT("odin-n64.ld"));
 	char const *dir_c = alloc_cstring(temporary_allocator(), out->dir);
 	if (mkdir(dir_c, 0755) != 0 && errno != EEXIST) {
 		gb_printf_err("Failed to create N64 build directory %.*s: %s\n", LIT(out->dir), strerror(errno));
@@ -1436,11 +1438,212 @@ gb_internal bool n64_remove_tree(String const &path) {
 	return n64_remove_directory(path) && clean;
 }
 
+// A ROM linker script may leave a gap for the link to fill with code. Four symbol assignments mark it:
+// `__odin_n64_fill = .;` where the gap starts, `__odin_n64_fill_end = .;` where it ends, and `__odin_n64_fill_from = .;`
+// and `__odin_n64_fill_to = .;` around the input sections the gap may take. The first link places the script as written;
+// from its map, the sections between from and to that fit the gap, largest first, are named one by one after
+// `__odin_n64_fill = .;` in a copy of the script, and a second link places them there. The gap must end at an address
+// that does not depend on what precedes it, such as an alignment, so the second link leaves it where the first did.
+gb_global String const n64_fill_marker = STR_LIT("__odin_n64_fill = .;");
+
+struct N64MapEntry {
+	u64 address;
+	u64 size;
+	u64 align;
+	isize indent;
+	String text;
+};
+
+struct N64FillCandidate {
+	String section;
+	u64 size;
+	u64 align;
+	isize order;
+};
+
+gb_internal bool n64_parse_number(String text, u64 base, u64 *value) {
+	text = string_trim_whitespace(text);
+	if (text.len == 0) return false;
+	u64 result = 0;
+	for (isize i = 0; i < text.len; i++) {
+		u8 c = text[i];
+		u64 digit = c >= '0' && c <= '9' ? u64(c - '0') : c >= 'a' && c <= 'f' ? u64(c - 'a' + 10) : base;
+		if (digit >= base) return false;
+		result = result * base + digit;
+	}
+	*value = result;
+	return true;
+}
+
+// ld.lld writes each line of a 32-bit map as "%8x %8x %8x %5u " (VMA, LMA, size, alignment), then the entry, indented 8
+// spaces for an input section or assignment inside an output section.
+gb_internal bool n64_map_entry(String line, N64MapEntry *entry) {
+	isize const column = 33;
+	if (line.len <= column) return false;
+	u64 lma = 0;
+	if (!n64_parse_number(substring(line, 0, 8), 16, &entry->address) || !n64_parse_number(substring(line, 9, 17), 16, &lma) ||
+	    !n64_parse_number(substring(line, 18, 26), 16, &entry->size) || !n64_parse_number(substring(line, 27, 32), 10, &entry->align)) {
+		return false;
+	}
+	String rest = substring(line, column, line.len);
+	isize indent = 0;
+	while (indent < rest.len && rest[indent] == ' ') indent++;
+	entry->indent = indent;
+	entry->text = string_trim_whitespace(substring(rest, indent, rest.len));
+	return true;
+}
+
+gb_internal isize n64_index_of(String const &haystack, String const &needle) {
+	for (isize i = 0; i + needle.len <= haystack.len; i++) {
+		if (substring(haystack, i, i + needle.len) == needle) return i;
+	}
+	return -1;
+}
+
+// The section of an input-section entry "file:(section)".
+gb_internal bool n64_map_input_section(N64MapEntry const &entry, String *section) {
+	isize open = n64_index_of(entry.text, STR_LIT(":("));
+	if (entry.indent != 8 || open < 0 || entry.text[entry.text.len - 1] != ')') return false;
+	*section = substring(entry.text, open + 2, entry.text.len - 1);
+	return section->len > 0;
+}
+
+gb_internal bool n64_fill_can_name(String const &section) {
+	for (isize i = 0; i < section.len; i++) {
+		u8 c = section[i];
+		if (c <= ' ' || c == '(' || c == ')' || c == '"') return false;
+	}
+	return true;
+}
+
+gb_internal int n64_fill_candidate_cmp(void const *a, void const *b) {
+	N64FillCandidate const *x = cast(N64FillCandidate const *)a;
+	N64FillCandidate const *y = cast(N64FillCandidate const *)b;
+	if (x->size != y->size) return x->size > y->size ? -1 : 1;
+	return x->order < y->order ? -1 : x->order > y->order ? 1 : 0;
+}
+
+gb_internal bool n64_read_text(String const &path, String *text) {
+	gbFileContents contents = gb_file_read_contents(permanent_allocator(), false, alloc_cstring(temporary_allocator(), path));
+	if (contents.data == nullptr) return false;
+	*text = make_string(cast(u8 *)contents.data, contents.size);
+	return true;
+}
+
+gb_internal bool n64_map_fill_symbols(String map, u64 symbols[4]) {
+	String const names[4] = {STR_LIT("__odin_n64_fill = ."), STR_LIT("__odin_n64_fill_end = ."),
+	                         STR_LIT("__odin_n64_fill_from = ."), STR_LIT("__odin_n64_fill_to = .")};
+	bool found[4] = {};
+	while (map.len > 0) {
+		isize newline = string_index_byte(map, '\n');
+		String line = newline < 0 ? map : substring(map, 0, newline);
+		map = newline < 0 ? String{} : substring(map, newline + 1, map.len);
+		N64MapEntry entry = {};
+		if (!n64_map_entry(line, &entry) || entry.indent != 8) continue;
+		for (isize i = 0; i < 4; i++) {
+			if (entry.text == names[i]) { symbols[i] = entry.address; found[i] = true; }
+		}
+	}
+	return found[0] && found[1] && found[2] && found[3];
+}
+
+// The sections the gap takes, as input section descriptions in placement order, or none when nothing fits.
+gb_internal String n64_fill_descriptions(String map) {
+	gbAllocator a = permanent_allocator();
+	u64 symbols[4] = {};
+	n64_map_fill_symbols(map, symbols);
+	u64 start = symbols[0], end = symbols[1], from = symbols[2], to = symbols[3];
+	StringMap<isize> names = {};
+	string_map_init(&names);
+	defer (string_map_destroy(&names));
+	Array<N64FillCandidate> candidates = {};
+	array_init(&candidates, a);
+	isize order = 0;
+	while (map.len > 0) {
+		isize newline = string_index_byte(map, '\n');
+		String line = newline < 0 ? map : substring(map, 0, newline);
+		map = newline < 0 ? String{} : substring(map, newline + 1, map.len);
+		N64MapEntry entry = {};
+		String section = {};
+		if (!n64_map_entry(line, &entry) || !n64_map_input_section(entry, &section)) continue;
+		isize *count = string_map_get(&names, section);
+		string_map_set(&names, section, count != nullptr ? *count + 1 : 1);
+		if (entry.size > 0 && entry.address >= from && entry.address < to && n64_fill_can_name(section)) {
+			array_add(&candidates, N64FillCandidate{section, entry.size, gb_max(entry.align, cast(u64)1), order++});
+		}
+	}
+	array_sort(candidates, n64_fill_candidate_cmp);
+	gbString descriptions = gb_string_make(a, "");
+	u64 at = start;
+	for (N64FillCandidate const &candidate : candidates) {
+		if (*string_map_get(&names, candidate.section) != 1) continue;
+		u64 placed = (at + candidate.align - 1) & ~(candidate.align - 1);
+		if (placed + candidate.size > end) continue;
+		at = placed + candidate.size;
+		descriptions = gb_string_appendc(descriptions, "\n        *(");
+		for (isize i = 0; i < candidate.section.len; i++) {
+			u8 c = candidate.section[i];
+			if (c == '*' || c == '?' || c == '[' || c == ']' || c == '\\') descriptions = gb_string_append_rune(descriptions, '\\');
+			descriptions = gb_string_append_rune(descriptions, c);
+		}
+		descriptions = gb_string_appendc(descriptions, ")");
+	}
+	return make_string(cast(u8 *)descriptions, gb_string_length(descriptions));
+}
+
+gb_internal String n64_resolved_linker_script(N64SdkDescription const &sdk) {
+	if (gb_file_exists(alloc_cstring(temporary_allocator(), sdk.linker_script)) || string_index_byte(sdk.linker_script, '/') >= 0) {
+		return sdk.linker_script;
+	}
+	for (String const &directory : sdk.library_dirs) {
+		String path = n64_path_join(permanent_allocator(), directory, sdk.linker_script);
+		if (gb_file_exists(alloc_cstring(temporary_allocator(), path))) return path;
+	}
+	return sdk.linker_script;
+}
+
+gb_internal i32 n64_link_elf_with(N64BuildRequest *request, N64Intermediates const &files, char **env, String const &script);
+
 gb_internal i32 n64_link_elf(N64BuildRequest *request, N64Intermediates const &files, char **env) {
 	// Compiler object paths come from a hash map whose order is not stable
 	// between runs; sort them so the link, and so the ROM, is reproducible.
 	array_sort(request->object_paths, string_cmp);
 
+	String script_path = n64_resolved_linker_script(request->sdk);
+	String script = {};
+	bool fills = n64_read_text(script_path, &script) && n64_index_of(script, n64_fill_marker) >= 0;
+	i32 result = n64_link_elf_with(request, files, env, request->sdk.linker_script);
+	if (result != 0 || !fills) return result;
+
+	String map = {};
+	u64 first[4] = {};
+	if (!n64_read_text(files.map, &map) || !n64_map_fill_symbols(map, first)) {
+		gb_printf_err("The linker script %.*s marks a gap to fill, but the link map %.*s lacks __odin_n64_fill, __odin_n64_fill_end, __odin_n64_fill_from or __odin_n64_fill_to\n",
+		              LIT(script_path), LIT(files.map));
+		return 1;
+	}
+	String descriptions = n64_fill_descriptions(map);
+	if (descriptions.len == 0) return 0;
+	isize marker = n64_index_of(script, n64_fill_marker) + n64_fill_marker.len;
+	String filled = concatenate3_strings(permanent_allocator(), substring(script, 0, marker), descriptions, substring(script, marker, script.len));
+	FILE *filled_file = fopen(alloc_cstring(temporary_allocator(), files.filled), "wb");
+	bool written = filled_file != nullptr && fwrite(filled.text, 1, filled.len, filled_file) == cast(usize)filled.len;
+	if (filled_file != nullptr && fclose(filled_file) != 0) written = false;
+	if (!written) {
+		gb_printf_err("Failed to write %.*s\n", LIT(files.filled));
+		return 1;
+	}
+	result = n64_link_elf_with(request, files, env, files.filled);
+	if (result != 0) return result;
+	u64 second[4] = {};
+	if (!n64_read_text(files.map, &map) || !n64_map_fill_symbols(map, second) || second[1] != first[1]) {
+		gb_printf_err("Filling the gap in %.*s moved its end from %#llx; the end must not depend on what precedes it\n", LIT(script_path), first[1]);
+		return 1;
+	}
+	return 0;
+}
+
+gb_internal i32 n64_link_elf_with(N64BuildRequest *request, N64Intermediates const &files, char **env, String const &script) {
 	N64SdkDescription const &sdk = request->sdk;
 	gbAllocator a = permanent_allocator();
 	N64Argv argv = {};
@@ -1470,7 +1673,7 @@ gb_internal i32 n64_link_elf(N64BuildRequest *request, N64Intermediates const &f
 	for (String const &library : sdk.libraries) {
 		n64_arg(&argv, library);
 	}
-	n64_arg(&argv, concatenate_strings(a, STR_LIT("-T"), sdk.linker_script));
+	n64_arg(&argv, concatenate_strings(a, STR_LIT("-T"), script));
 	for (String const &flag : sdk.link_flags) {
 		n64_arg(&argv, flag);
 	}
@@ -1652,7 +1855,7 @@ gb_internal N64BuildResult n64_package_rom(N64BuildRequest request) {
 		return {0, files.dir};
 	}
 	String sym_bin = n64_path_join(temporary_allocator(), files.sym_sdk, STR_LIT("bin"));
-	String generated[] = {files.elf, files.map, files.sym, files.stripped, files.dfs, files.externs, files.msym};
+	String generated[] = {files.elf, files.map, files.sym, files.stripped, files.dfs, files.externs, files.msym, files.filled};
 	bool clean = true;
 	for (String const &path : generated) {
 		clean = n64_remove_file_if_present(path) && clean;
