@@ -82,6 +82,7 @@ def full_stages(sdk: Path, runner: str, artifacts: Path) -> list[Stage]:
     return [
         Stage("check SDK files and tools", (PYTHON, "tests/o64_abi/validate_sdk.py", str(sdk)), environment=environment),
         Stage("N64 public build suite", (PYTHON, "tests/n64_build/test_n64_build.py"), environment=environment),
+        Stage("ROM link fills a marked gap", (PYTHON, "tests/n64_text_gap_fill/test_text_gap_fill.py"), environment=environment),
         Stage("Odin O64 ABI differential", (PYTHON, "tests/o64_abi/differential.py"), environment=environment),
         Stage("linked O64 ABI ROM", ("make", "-C", "tests/o64_abi/interop", "clean", "all", "check"), environment=environment),
         Stage("build standalone runtime ROM", ("./odin", "build", "tests/n64_runtime", "-target:n64", *EMBEDDER_FLAGS, f"-out:{rom}"), environment=environment),

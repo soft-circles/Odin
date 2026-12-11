@@ -269,6 +269,43 @@ description, its linker script, and an app that defines `_start` and the hooks
 in Odin. `-no-entry-point` stays refused for executables. Without `-no-crt`
 the runtime imports from libc and libdragon as above.
 
+### A gap the link fills
+
+A linker script that must leave a gap, such as alignment padding that puts hot
+code at a fixed instruction-cache index, can have the link fill it with code.
+Four assignments mark it:
+
+```ld
+__odin_n64_fill = .;
+. = . + ((0x6d0 - ABSOLUTE(.)) & 0x3fff);
+__odin_n64_fill_end = .;
+/* ... */
+__odin_n64_fill_from = .;
+*(.text.*)
+__odin_n64_fill_to = .;
+```
+
+When the script contains `__odin_n64_fill = .;`, ld.lld links once as written.
+The compiler then takes the input sections the first map places between
+`__odin_n64_fill_from` and `__odin_n64_fill_to`, largest first, and keeps each
+one that still fits between `__odin_n64_fill` and `__odin_n64_fill_end` after
+its alignment. A section whose name more than one input file uses, or whose name
+holds a quote or a control character, stays where it is. It writes a copy of the
+script, `odin-n64.ld` in the build directory, that names each chosen section in
+a quoted pattern with its glob characters escaped, which ld.lld matches
+exactly, after `__odin_n64_fill = .;`,
+keeps the first map as `odin-n64.first.map`, and links again with the copy.
+
+The build fails when the script holds `__odin_n64_fill = .;` more than once,
+when the second link moves `__odin_n64_fill_end`, or when it does not place a
+chosen section where the first map left room for it. So the end of the gap must
+not depend on what precedes it, as an alignment does not; nothing may sit
+between `__odin_n64_fill` and `__odin_n64_fill_end`; and the marks must come
+before every rule that would take the chosen sections. A section moved this way
+loses a `KEEP` it had, so the sections between `__odin_n64_fill_from` and
+`__odin_n64_fill_to` should take none. The copy sits in the build directory,
+where a relative `INCLUDE` in the script would no longer resolve.
+
 ## Visible quickstart
 
 The canonical visible quickstart is [Odin64 Pong](https://github.com/soft-circles/Odin64/tree/main/examples/pong).

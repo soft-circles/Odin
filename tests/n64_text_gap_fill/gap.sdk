@@ -1,0 +1,10 @@
+# n64_embedder.sdk with gap.ld, which leaves a gap after _start for the link to fill.
+linker-script {dir}/gap.ld
+link-flags --gc-sections -z max-page-size=4096
+tool n64sym {sdk}/bin/n64sym
+tool n64elfcompress {sdk}/bin/n64elfcompress
+tool mkdfs {sdk}/bin/mkdfs
+tool n64tool {sdk}/bin/n64tool
+tool ed64romconfig {sdk}/bin/ed64romconfig
+tool n64metadata {sdk}/bin/n64metadata
+rom-files {sdk}/mips64-elf/include .version
