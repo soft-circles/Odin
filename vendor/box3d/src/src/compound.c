@@ -1019,10 +1019,6 @@ static bool b3CompoundTimeOfImpactFcn( const b3CompoundData* compound, int child
 
 		case b3_meshShape:
 		{
-			if ( B3_HAS_SHAPE( b3_meshShape ) == 0 )
-			{
-				break;
-			}
 			b3MeshImpactContext meshContext = {0};
 			meshContext.toiInput = toiContext->toiInput;
 			meshContext.isSensor = false;
