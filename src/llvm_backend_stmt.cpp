@@ -1254,6 +1254,34 @@ gb_internal void lb_build_range_interval(lbProcedure *p, AstBinaryExpr *node,
 	lb_start_block(p, done);
 }
 
+gb_internal lbValue lb_enum_values_constant_data(lbProcedure *p, Type *enum_type) {
+	lbModule *m = p->module;
+	Type *t = base_type(enum_type);
+	i64 enum_count = t->Enum.fields.count;
+	if (enum_count == 0) {
+		return lb_const_nil(m, t_i64_ptr);
+	}
+
+	u64 id = type_hash_canonical_type(enum_type);
+	gbString name = gb_string_make(temporary_allocator(), "$enum_range_values-");
+	name = gb_string_append_fmt(name, "%llu", cast(unsigned long long)id);
+	String key = make_string(cast(u8 const *)name, gb_string_length(name));
+
+	lbValue values = {};
+	if (lbValue *found = string_map_get(&m->members, key)) {
+		values = *found;
+	} else {
+		values = lb_generate_global_array(m, t_i64, enum_count, str_lit("$enum_range_values"), cast(i64)id);
+		LLVMValueRef *elems = gb_alloc_array(temporary_allocator(), LLVMValueRef, enum_count);
+		for (i64 i = 0; i < enum_count; i++) {
+			elems[i] = lb_const_value(m, t_i64, t->Enum.fields[i]->Constant.value).value;
+		}
+		LLVMSetInitializer(values.value, llvm_const_array(m, lb_type(m, t_i64), elems, enum_count));
+		LLVMSetGlobalConstant(values.value, true);
+	}
+	return lb_emit_array_epi(p, values, 0);
+}
+
 gb_internal lbValue lb_enum_values_slice(lbProcedure *p, Type *enum_type, i64 *enum_count_) {
 	Type *t = enum_type;
 	GB_ASSERT(is_type_enum(t));
@@ -1281,8 +1309,13 @@ gb_internal void lb_build_range_enum(lbProcedure *p, Type *enum_type, Type *val_
 	Type *core_elem = core_type(t);
 	i64 enum_count = 0;
 
-	lbValue values      = lb_enum_values_slice(p, enum_type, &enum_count);
-	lbValue values_data = lb_slice_elem(p, values);
+	lbValue values_data = {};
+	if (build_context.no_rtti) {
+		enum_count  = t->Enum.fields.count;
+		values_data = lb_enum_values_constant_data(p, enum_type);
+	} else {
+		values_data = lb_slice_elem(p, lb_enum_values_slice(p, enum_type, &enum_count));
+	}
 	lbValue max_count   = lb_const_int(m, t_int, enum_count);
 
 	lbAddr offset_ = lb_add_local_generated(p, t_int, false);

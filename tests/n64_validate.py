@@ -44,6 +44,7 @@ def quick_stages(artifacts: Path = Path("/artifacts")) -> list[Stage]:
         Stage("procedures in their own sections", (PYTHON, "tests/n64_function_sections/test_function_sections.py"), environment=environment),
         Stage("float abs lowering", (PYTHON, "tests/n64_float_abs/test_float_abs.py"), environment=environment),
         Stage("bounds-check elision safety", (PYTHON, "tests/n64_bounds_check/test_bounds_check.py"), environment=environment),
+        Stage("-no-rtti code generation", (PYTHON, "tests/n64_no_rtti/test_no_rtti.py"), environment=environment),
         Stage("RSP artifact CLI", (PYTHON, "tests/rsp_asm/test_rsp_asm.py")),
         Stage("CPU asm templates", (PYTHON, "tests/n64_asm/test_n64_asm.py"), environment=environment),
         Stage("generic asm-template checker", (PYTHON, "tests/asm_check/test_asm_check.py"), environment=environment),
