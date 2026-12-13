@@ -156,9 +156,6 @@ n64_temp_reset_to :: proc "contextless" (arena: ^Default_Temp_Allocator, used: i
 	if arena == nil || used < 0 || used > arena.used {
 		return
 	}
-	if arena.used > used {
-		intrinsics.mem_zero(raw_data(arena.buffer[used:arena.used]), arena.used-used)
-	}
 	arena.used = used
 }
 

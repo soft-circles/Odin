@@ -600,7 +600,9 @@ odin build . -target:n64 -define:N64_TEMP_ARENA_SIZE=524288
 
 The value must be greater than zero. Temporary allocations are zeroed by
 default, support aligned grow/shrink resize, and are reclaimed together with
-`free_all`; individual frees are not supported. Both context allocators are
+`free_all`; individual frees are not supported. Reclaiming memory, by `free_all`
+or at the end of a temp guard, leaves its bytes as they were: the allocation
+that reuses them zeroes them unless it asks for `.Alloc_Non_Zeroed`. Both context allocators are
 ordinary replaceable Odin allocator values.
 
 Odin code reaches globals of 8 bytes or less through `$gp`, as libdragon's GCC
