@@ -625,7 +625,7 @@ b3AABB b3ComputeShapeAABB( const b3Shape* shape, b3Transform transform )
 			return b3ComputeHullAABB( shape->hull, transform );
 
 		case b3_meshShape:
-			return b3ComputeMeshAABB( shape->mesh.data, transform, shape->mesh.scale );
+			return B3_HAS_SHAPE( b3_meshShape ) ? b3ComputeMeshAABB( shape->mesh.data, transform, shape->mesh.scale ) : (b3AABB){ transform.p, transform.p };
 
 		case b3_sphereShape:
 			return b3ComputeSphereAABB( &shape->sphere, transform );
@@ -703,6 +703,10 @@ b3Vec3 b3GetShapeCentroid( const b3Shape* shape )
 			return shape->hull->center;
 		case b3_meshShape:
 		{
+			if ( B3_HAS_SHAPE( b3_meshShape ) == 0 )
+			{
+				return b3Vec3_zero;
+			}
 			b3AABB aabb = b3ComputeMeshAABB( shape->mesh.data, b3Transform_identity, shape->mesh.scale );
 			return b3AABB_Center( aabb );
 		}
@@ -833,6 +837,10 @@ b3ShapeExtent b3ComputeShapeExtent( const b3Shape* shape, b3Vec3 localCenter )
 
 		case b3_meshShape:
 		{
+			if ( B3_HAS_SHAPE( b3_meshShape ) == 0 )
+			{
+				break;
+			}
 			// This is needed for kinematic mesh sleeping
 			b3AABB aabb = b3ComputeMeshAABB( shape->mesh.data, b3Transform_identity, shape->mesh.scale );
 			float r1 = b3Length( b3Sub( aabb.lowerBound, localCenter ) );
@@ -893,7 +901,10 @@ b3CastOutput b3RayCastShape( const b3Shape* shape, b3Transform transform, const 
 			output = b3RayCastHull( shape->hull, &localInput );
 			break;
 		case b3_meshShape:
-			output = b3RayCastMesh( &shape->mesh, &localInput );
+			if ( B3_HAS_SHAPE( b3_meshShape ) )
+			{
+				output = b3RayCastMesh( &shape->mesh, &localInput );
+			}
 			break;
 		case b3_heightShape:
 			if ( B3_HAS_SHAPE( b3_heightShape ) )
@@ -950,7 +961,10 @@ b3CastOutput b3ShapeCastShape( const b3Shape* shape, b3Transform transform, cons
 			break;
 
 		case b3_meshShape:
-			output = b3ShapeCastMesh( &shape->mesh, &localInput );
+			if ( B3_HAS_SHAPE( b3_meshShape ) )
+			{
+				output = b3ShapeCastMesh( &shape->mesh, &localInput );
+			}
 			break;
 
 		case b3_sphereShape:
@@ -983,7 +997,7 @@ bool b3OverlapShape( const b3Shape* shape, b3Transform transform, const b3ShapeP
 			return b3OverlapHull( shape->hull, transform, proxy );
 
 		case b3_meshShape:
-			return b3OverlapMesh( &shape->mesh, transform, proxy );
+			return B3_HAS_SHAPE( b3_meshShape ) ? b3OverlapMesh( &shape->mesh, transform, proxy ) : false;
 
 		case b3_sphereShape:
 			return b3OverlapSphere( &shape->sphere, transform, proxy );
@@ -1030,7 +1044,10 @@ int b3CollideMover( b3PlaneResult* planes, int planeCapacity, const b3Shape* sha
 			break;
 
 		case b3_meshShape:
-			planeCount = b3CollideMoverAndMesh( planes, planeCapacity, &shape->mesh, &localMover );
+			if ( B3_HAS_SHAPE( b3_meshShape ) )
+			{
+				planeCount = b3CollideMoverAndMesh( planes, planeCapacity, &shape->mesh, &localMover );
+			}
 			break;
 
 		case b3_heightShape:
@@ -1723,7 +1740,7 @@ void b3Shape_SetMesh( b3ShapeId shapeId, const b3MeshData* meshData, b3Vec3 scal
 	B3_ASSERT( meshData != NULL && b3IsValidMesh( meshData ) );
 
 	b3World* world = b3GetUnlockedWorld( shapeId.world0 );
-	if ( world == NULL )
+	if ( world == NULL || B3_HAS_SHAPE( b3_meshShape ) == 0 )
 	{
 		return;
 	}
@@ -2248,6 +2265,10 @@ static bool b3CompoundTimeOfImpactFcn( const b3CompoundData* compound, int child
 
 		case b3_meshShape:
 		{
+			if ( B3_HAS_SHAPE( b3_meshShape ) == 0 )
+			{
+				break;
+			}
 			b3MeshImpactContext meshContext = { 0 };
 			meshContext.toiInput = toiContext->toiInput;
 			meshContext.isSensor = false;
@@ -2344,7 +2365,7 @@ b3TOIOutput b3ShapeTimeOfImpact( b3Shape* shapeA, b3Shape* shapeB, b3Sweep* swee
 		return context.toiOutput;
 	}
 
-	if ( typeA == b3_heightShape || typeA == b3_meshShape )
+	if ( B3_IS_SHAPE( typeA, b3_heightShape ) || B3_IS_SHAPE( typeA, b3_meshShape ) )
 	{
 		// todo implement b3MeshTimeOfImpact and b3HeightFieldTimeOfImpact
 		// Note: assuming mesh is static
@@ -2389,7 +2410,7 @@ b3TOIOutput b3ShapeTimeOfImpact( b3Shape* shapeA, b3Shape* shapeB, b3Sweep* swee
 		// Bounds local to mesh
 		b3AABB localBounds = b3AABB_Transform( b3InvertTransform( xfA ), bounds );
 
-		if ( typeA == b3_meshShape )
+		if ( B3_IS_SHAPE( typeA, b3_meshShape ) )
 		{
 			b3QueryMesh( &shapeA->mesh, localBounds, b3MeshTimeOfImpactFcn, &context );
 		}

@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
-# Builds lib/n64/libbox3d.a for -target:n64 with the libdragon SDK at N64_INST.
+# Builds lib/n64/libbox3d.a for -target:n64 with the libdragon SDK at N64_INST, or lib/n64/libbox3d_no_mesh.a when
+# BOX3D_SHAPES leaves mesh out; vendor:box3d links the latter with -define:BOX3D_MESH=false.
 # Flags follow libdragon's N64_CFLAGS without its warnings, -ftrivial-auto-var-init=pattern and the -ffast-math group,
 # so Box3D keeps IEEE semantics, and with NDEBUG, which turns B3_ASSERT off. Scalar math (BOX3D_DISABLE_SIMD), and
 # B3_MAX_WORLDS defaults to 1 because each world slot costs about 3 KiB of BSS; set BOX3D_MAX_WORLDS to reserve more,
@@ -17,8 +18,9 @@
 # mesh contact gathers.
 # Features: BOX3D_JOINTS and BOX3D_SHAPES name the joint and shape types to keep, all of them by default, for example
 # BOX3D_JOINTS="mover pogo" BOX3D_SHAPES="capsule hull mesh". A left out joint type is never solved and its solver
-# compiles out of the dispatch, as do the compound and height shapes' routines; capsule, hull, mesh and sphere code
-# stays. Creating a left out shape type returns a null id. Keeping capsule keeps sphere, which a capsule shorter than
+# compiles out of the dispatch, as do the compound, height and mesh shapes' routines (a compound's mesh children
+# keep theirs); capsule, hull and sphere code stays. Creating a left out shape type returns a null id, and
+# b3Shape_SetMesh does nothing without mesh. Keeping capsule keeps sphere, which a capsule shorter than
 # B3_LINEAR_SLOP becomes.
 # BOX3D_CONTINUOUS=0, BOX3D_SENSORS=0 and BOX3D_NAMES=0 compile out continuous collision, sensors and names.
 # Code generation: -O2 with functions aligned to BOX3D_ALIGN_FUNCTIONS (8) bytes, and BOX3D_CFLAGS appended to every
@@ -64,12 +66,14 @@ type_mask() {
 	echo "$mask"
 }
 type_flags=""
+archive=libbox3d.a
 if [ -n "${BOX3D_JOINTS:-}" ]; then
 	type_flags="$type_flags -DB3_JOINT_TYPES=$(type_mask "$joint_names" "$BOX3D_JOINTS")u"
 fi
 if [ -n "${BOX3D_SHAPES:-}" ]; then
 	shapes=$BOX3D_SHAPES
 	case " $(echo $shapes) " in *" capsule "*) shapes="$shapes sphere" ;; esac
+	case " $(echo $shapes) " in *" mesh "*) ;; *) archive=libbox3d_no_mesh.a ;; esac
 	type_flags="$type_flags -DB3_SHAPE_TYPES=$(type_mask "$shape_names" "$shapes")u"
 fi
 align_functions=${BOX3D_ALIGN_FUNCTIONS:-8}
@@ -94,6 +98,6 @@ for src in src/*.c; do
 		-Werror=incompatible-pointer-types $extra_cflags \
 		-Iinclude "$src" -o "$objects/$(basename "${src%.c}.o")"
 done
-rm -f "$out/libbox3d.a"
-"$ar" rcs "$out/libbox3d.a" "$objects"/*.o
+rm -f "$out/$archive"
+"$ar" rcs "$out/$archive" "$objects"/*.o
 rm -rf build/n64
