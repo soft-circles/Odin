@@ -43,10 +43,12 @@ class NoRttiOnN64(unittest.TestCase):
         self.assertNotIn("__$type_info_data", self.assembly)
 
     def test_enum_range_reads_a_constant_array_of_the_enum_values(self):
-        self.assertEqual(data_block(self.assembly, "$enum_range_values"), [3, 7, 11])
+        arrays = sorted(data_block(self.assembly, label) for label in
+                        re.findall(r'^"?(\$?\$enum_range_values[^:"\n]*)"?:$', self.assembly, re.M))
+        self.assertEqual(arrays, sorted([[-5, 20], [3, 7, 11]] + [[i, i + 10] for i in range(8)]))
 
-    def test_ranges_over_one_enum_share_one_array(self):
-        self.assertEqual(len(re.findall(r'^"?\$?\$enum_range_values[^:\n]*:$', self.assembly, re.M)), 1)
+    def test_ranges_over_an_enum_share_one_array_and_an_empty_enum_has_none(self):
+        self.assertEqual(len(re.findall(r'^"?\$?\$enum_range_values[^:\n]*:$', self.assembly, re.M)), 10)
 
     def test_type_info_of_stays_refused(self):
         self.assertNotEqual(self.refused.returncode, 0)

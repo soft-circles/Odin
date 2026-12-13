@@ -1262,22 +1262,26 @@ gb_internal lbValue lb_enum_values_constant_data(lbProcedure *p, Type *enum_type
 		return lb_const_nil(m, t_i64_ptr);
 	}
 
-	u64 id = type_hash_canonical_type(enum_type);
-	gbString name = gb_string_make(temporary_allocator(), "$enum_range_values-");
-	name = gb_string_append_fmt(name, "%llu", cast(unsigned long long)id);
+	gbString name = gb_string_make(permanent_allocator(), "$enum_range_values-");
+	name = gb_string_append_fmt(name, "%llu", cast(unsigned long long)type_hash_canonical_type(enum_type));
 	String key = make_string(cast(u8 const *)name, gb_string_length(name));
 
 	lbValue values = {};
 	if (lbValue *found = string_map_get(&m->members, key)) {
 		values = *found;
 	} else {
-		values = lb_generate_global_array(m, t_i64, enum_count, str_lit("$enum_range_values"), cast(i64)id);
+		Type *array_type = alloc_type_array(t_i64, enum_count);
 		LLVMValueRef *elems = gb_alloc_array(temporary_allocator(), LLVMValueRef, enum_count);
 		for (i64 i = 0; i < enum_count; i++) {
 			elems[i] = lb_const_value(m, t_i64, t->Enum.fields[i]->Constant.value).value;
 		}
+		values.type  = alloc_type_pointer(array_type);
+		values.value = LLVMAddGlobal(m->mod, lb_type(m, array_type), name);
 		LLVMSetInitializer(values.value, llvm_const_array(m, lb_type(m, t_i64), elems, enum_count));
+		LLVMSetLinkage(values.value, LLVMPrivateLinkage);
+		LLVMSetUnnamedAddress(values.value, LLVMGlobalUnnamedAddr);
 		LLVMSetGlobalConstant(values.value, true);
+		string_map_set(&m->members, key, values);
 	}
 	return lb_emit_array_epi(p, values, 0);
 }

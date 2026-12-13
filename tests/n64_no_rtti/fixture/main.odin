@@ -12,6 +12,53 @@ Kind :: enum u8 {
 	C = 11,
 }
 
+Shade :: enum i16 {
+	Dark  = -5,
+	Light = 20,
+}
+
+Empty :: enum u8 {}
+
+Many0 :: enum u8 {
+	A = 0,
+	B = 10,
+}
+
+Many1 :: enum u8 {
+	A = 1,
+	B = 11,
+}
+
+Many2 :: enum u8 {
+	A = 2,
+	B = 12,
+}
+
+Many3 :: enum u8 {
+	A = 3,
+	B = 13,
+}
+
+Many4 :: enum u8 {
+	A = 4,
+	B = 14,
+}
+
+Many5 :: enum u8 {
+	A = 5,
+	B = 15,
+}
+
+Many6 :: enum u8 {
+	A = 6,
+	B = 16,
+}
+
+Many7 :: enum u8 {
+	A = 7,
+	B = 17,
+}
+
 Pair :: struct {
 	key:   u16,
 	value: f64,
@@ -77,4 +124,43 @@ make_pairs :: proc "c" (allocator: mem.Allocator, length: int) -> #soa[]Pair {
 	context = {}
 	pairs, _ := make(#soa[]Pair, length, allocator)
 	return pairs
+}
+
+@(export)
+assert_i32 :: proc "contextless" (a: any) -> i32 {
+	return (&a.(i32))^
+}
+
+@(export)
+sum_shades :: proc "contextless" () -> int {
+	s := 0
+	for shade in Shade {
+		s += int(shade)
+	}
+	for _ in Empty {
+		s += 1
+	}
+	return s
+}
+
+@(export)
+range_many_twice :: proc "contextless" () -> int {
+	s := 0
+	for e in Many0 { s += int(e) }
+	for e in Many0 { s -= int(e) }
+	for e in Many1 { s += int(e) }
+	for e in Many1 { s -= int(e) }
+	for e in Many2 { s += int(e) }
+	for e in Many2 { s -= int(e) }
+	for e in Many3 { s += int(e) }
+	for e in Many3 { s -= int(e) }
+	for e in Many4 { s += int(e) }
+	for e in Many4 { s -= int(e) }
+	for e in Many5 { s += int(e) }
+	for e in Many5 { s -= int(e) }
+	for e in Many6 { s += int(e) }
+	for e in Many6 { s -= int(e) }
+	for e in Many7 { s += int(e) }
+	for e in Many7 { s -= int(e) }
+	return s
 }

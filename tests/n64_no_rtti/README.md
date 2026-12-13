@@ -9,10 +9,11 @@ is a constant hash that needs no table. `type_info_of` and `typeid_of` stay
 refused.
 
 `fixture` builds at `-o:none` with `-no-rtti`. It boxes values into `..any`,
-switches on their typeids, passes `#c_vararg ..any`, ranges over an enum and a
-`bit_set` of that enum, makes an `#soa` slice and imports `core:mem` and
-`core:strconv/decimal`. The assembly must have no type-info table, and the enum
-range must read a constant array holding the enum's values, one per enum and module.
+switches on their typeids, takes the address of a type assertion, passes
+`#c_vararg ..any`, ranges over eleven enums (nine of them twice, one empty) and
+over a `bit_set` of an enum, makes an `#soa` slice and imports `core:mem` and
+`core:strconv/decimal`. The assembly must have no type-info table, and each
+non-empty enum's ranges must read one constant array holding its values.
 
 `type_info_of` must still fail to build on n64, and `fixture` must still fail on
 another freestanding target, where `any` stays refused.
