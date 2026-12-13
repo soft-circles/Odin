@@ -789,8 +789,7 @@ bool b3UpdateContact( b3World* world, int workerIndex, b3Contact* contact, b3Sha
 			childShapeA.mesh = child.mesh;
 			b3WorldTransform xfChild = b3MulWorldTransforms( xfA, child.transform );
 
-			touching = b3ComputeMeshManifolds( world, workerIndex, contact, &childShapeA, child.materialIndices, xfChild, shapeB,
-											   xfB, isFast, arena );
+			touching = B3_HAS_SHAPE( b3_meshShape ) ? b3ComputeMeshManifolds( world, workerIndex, contact, &childShapeA, child.materialIndices, xfChild, shapeB, xfB, isFast, arena ) : false;
 
 			if ( touching && ( ( shapeA->flags & b3_enableHitEvents ) || ( shapeB->flags & b3_enableHitEvents ) ) )
 			{
@@ -837,7 +836,7 @@ bool b3UpdateContact( b3World* world, int workerIndex, b3Contact* contact, b3Sha
 			}
 		}
 	}
-	else if ( shapeA->type == b3_meshShape || shapeA->type == b3_heightShape )
+	else if ( B3_IS_SHAPE( shapeA->type, b3_meshShape ) || B3_IS_SHAPE( shapeA->type, b3_heightShape ) )
 	{
 		// Does this contact touch a mesh or height-field?
 

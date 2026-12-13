@@ -400,7 +400,7 @@ b3CompoundData* b3CreateCompound( const b3CompoundDef* def )
 			const b3CompoundMeshDef* meshDef = def->meshes + i;
 
 			const b3MeshData* meshData = meshDef->meshData;
-			b3AABB aabb = b3ComputeMeshAABB( meshData, meshDef->transform, meshDef->scale );
+			b3AABB aabb = B3_HAS_SHAPE( b3_meshShape ) ? b3ComputeMeshAABB( meshData, meshDef->transform, meshDef->scale ) : (b3AABB){ meshDef->transform.p, meshDef->transform.p };
 			b3DynamicTree_CreateProxy( &tree, aabb, ~0ull, childIndex );
 			childIndex += 1;
 
@@ -723,7 +723,7 @@ static bool b3CompoundOverlapCallback( int proxyId, uint64_t userData, void* con
 			break;
 
 		case b3_meshShape:
-			overlap = b3OverlapMesh( &child.mesh, child.transform, &overlapContext->proxy );
+			overlap = B3_HAS_SHAPE( b3_meshShape ) ? b3OverlapMesh( &child.mesh, child.transform, &overlapContext->proxy ) : false;
 			break;
 
 		case b3_sphereShape:
@@ -810,6 +810,10 @@ static float b3CompoundRayCastCallback( const b3RayCastInput* input, int proxyId
 
 		case b3_meshShape:
 		{
+			if ( B3_HAS_SHAPE( b3_meshShape ) == 0 )
+			{
+				break;
+			}
 			output = b3RayCastMesh( &child.mesh, &localInput );
 			B3_ASSERT( 0 <= output.materialIndex && output.materialIndex < child.materialCount );
 			output.materialIndex = child.materialIndices[output.materialIndex];
@@ -887,6 +891,10 @@ static float b3CompoundShapeCastCallback( const b3BoxCastInput* input, int proxy
 
 		case b3_meshShape:
 		{
+			if ( B3_HAS_SHAPE( b3_meshShape ) == 0 )
+			{
+				break;
+			}
 			output = b3ShapeCastMesh( &child.mesh, &localInput );
 			B3_ASSERT( 0 <= output.materialIndex && output.materialIndex < child.materialCount );
 			output.materialIndex = child.materialIndices[output.materialIndex];
@@ -1156,7 +1164,10 @@ static bool b3CompoundMoverCallback( int proxyId, uint64_t userData, void* conte
 			break;
 
 		case b3_meshShape:
-			planeCount = b3CollideMoverAndMesh( planes, capacity, &child.mesh, &localMover );
+			if ( B3_HAS_SHAPE( b3_meshShape ) )
+			{
+				planeCount = b3CollideMoverAndMesh( planes, capacity, &child.mesh, &localMover );
+			}
 			break;
 
 		case b3_sphereShape:
