@@ -10,6 +10,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 ODIN = Path(os.environ.get("ODIN", ROOT / "odin")).resolve()
 HERE = Path(__file__).parent
+# LLVM's private-symbol prefix is `$` for MIPS in the fork and `.L` in stock LLVM.
+ENUM_ARRAY_LABEL = r'^"?((?:\.L|\$)?\$enum_range_values-[^:"\n]*)"?:$'
 
 
 def build(directory, fixture, target, *options):
@@ -21,7 +23,7 @@ def build(directory, fixture, target, *options):
 
 
 def data_block(assembly, label_prefix):
-    block = re.search(rf'^"?\$?{re.escape(label_prefix)}[^:\n]*:\n((?:\s+\.(?:8byte|dword|quad)\s+-?\w+\n)+)', assembly, re.M)
+    block = re.search(rf'^"?{re.escape(label_prefix)}"?:\n((?:\s+\.(?:8byte|dword|quad)\s+-?\w+\n)+)', assembly, re.M)
     if block is None:
         raise AssertionError(f"{label_prefix} not found in the assembly")
     return [int(value, 0) for value in re.findall(r"\.(?:8byte|dword|quad)\s+(-?\w+)", block[1])]
@@ -44,11 +46,11 @@ class NoRttiOnN64(unittest.TestCase):
 
     def test_enum_range_reads_a_constant_array_of_the_enum_values(self):
         arrays = sorted(data_block(self.assembly, label) for label in
-                        re.findall(r'^"?(\$?\$enum_range_values[^:"\n]*)"?:$', self.assembly, re.M))
+                        re.findall(ENUM_ARRAY_LABEL, self.assembly, re.M))
         self.assertEqual(arrays, sorted([[-5, 20], [3, 7, 11]] + [[i, i + 10] for i in range(8)]))
 
     def test_ranges_over_an_enum_share_one_array_and_an_empty_enum_has_none(self):
-        self.assertEqual(len(re.findall(r'^"?\$?\$enum_range_values[^:\n]*:$', self.assembly, re.M)), 10)
+        self.assertEqual(len(re.findall(ENUM_ARRAY_LABEL, self.assembly, re.M)), 10)
 
     def test_type_info_of_stays_refused(self):
         self.assertNotEqual(self.refused.returncode, 0)
