@@ -21,8 +21,8 @@
 # compiles out of the dispatch, as do the compound, height and mesh shapes' routines, a compound's mesh children
 # included; capsule, hull and sphere code stays. Creating a left out shape type returns a null id, and
 # b3Shape_SetMesh does nothing without mesh. Without mesh and height, mesh.c, mesh_contact.c and triangle_manifold.c
-# stay out of the archive, so a call that reaches them fails to link. Keeping capsule keeps sphere, which a capsule shorter than
-# B3_LINEAR_SLOP becomes.
+# stay out of the archive, so a call that reaches them fails to link. Keeping capsule keeps sphere, which a capsule
+# shorter than B3_LINEAR_SLOP becomes.
 # BOX3D_CONTINUOUS=0, BOX3D_SENSORS=0 and BOX3D_NAMES=0 compile out continuous collision, sensors and names.
 # Code generation: -O2 with functions aligned to BOX3D_ALIGN_FUNCTIONS (8) bytes, and BOX3D_CFLAGS appended to every
 # compile. The objects carry no GCC LTO sections, because ld.lld, which links the ROM, cannot read them.
@@ -76,7 +76,8 @@ if [ -n "${BOX3D_SHAPES:-}" ]; then
 	shapes=$BOX3D_SHAPES
 	case " $(echo $shapes) " in *" capsule "*) shapes="$shapes sphere" ;; esac
 	case " $(echo $shapes) " in *" mesh "*) ;; *) archive=libbox3d_no_mesh.a ;; esac
-	case " $(echo $shapes) " in *" mesh "* | *" height "*) ;; *) left_out="src/mesh.c src/mesh_contact.c src/triangle_manifold.c" ;; esac
+	mesh_sources="src/mesh.c src/mesh_contact.c src/triangle_manifold.c"
+	case " $(echo $shapes) " in *" mesh "* | *" height "*) ;; *) left_out=$mesh_sources ;; esac
 	type_flags="$type_flags -DB3_SHAPE_TYPES=$(type_mask "$shape_names" "$shapes")u"
 fi
 align_functions=${BOX3D_ALIGN_FUNCTIONS:-8}

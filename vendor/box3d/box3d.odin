@@ -25,7 +25,7 @@ LIB_PATH :: (
 
 @(private)
 BUILD_SCRIPT :: (
-	     "build_n64.sh\" with N64_INST set to the libdragon SDK" when ODIN_OS == .N64 && BOX3D_MESH
+	     "build_n64.sh\" with N64_INST set to the libdragon SDK"                               when ODIN_OS == .N64 && BOX3D_MESH
 	else "build_n64.sh\" with N64_INST set to the libdragon SDK and BOX3D_SHAPES without mesh" when ODIN_OS == .N64
 	else "build.sh\""
 )

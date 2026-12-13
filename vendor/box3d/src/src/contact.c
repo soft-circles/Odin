@@ -789,9 +789,7 @@ bool b3UpdateContact( b3World* world, int workerIndex, b3Contact* contact, b3Sha
 			childShapeA.mesh = child.mesh;
 			b3WorldTransform xfChild = b3MulWorldTransforms( xfA, child.transform );
 
-			touching = B3_HAS_SHAPE( b3_meshShape ) &&
-					   b3ComputeMeshManifolds( world, workerIndex, contact, &childShapeA, child.materialIndices, xfChild, shapeB,
-											   xfB, isFast, arena );
+			touching = B3_HAS_SHAPE( b3_meshShape ) ? b3ComputeMeshManifolds( world, workerIndex, contact, &childShapeA, child.materialIndices, xfChild, shapeB, xfB, isFast, arena ) : false;
 
 			if ( touching && ( ( shapeA->flags & b3_enableHitEvents ) || ( shapeB->flags & b3_enableHitEvents ) ) )
 			{
