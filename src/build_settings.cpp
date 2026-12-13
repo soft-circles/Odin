@@ -2012,8 +2012,8 @@ gb_internal void init_build_context(TargetMetrics *cross_target, Subtarget subta
 		bc->no_entry_point = true;
 	} else {
 		if (bc->no_rtti) {
-			if (!bc->bedrock) {
-				gb_printf_err("-no-rtti is only allowed on freestanding targets or '-bedrock'\n");
+			if (!bc->bedrock && bc->metrics.os != TargetOs_n64) {
+				gb_printf_err("-no-rtti is only allowed on freestanding targets, n64 or '-bedrock'\n");
 				gb_exit(1);
 			}
 		}

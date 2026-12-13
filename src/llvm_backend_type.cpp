@@ -135,8 +135,6 @@ gb_internal Type *lb_type_info_record_type(Type *t) {
 }
 
 gb_internal lbValue lb_typeid(lbModule *m, Type *type) {
-	GB_ASSERT(!build_context.no_rtti);
-
 	type = default_type(type);
 
 	u64 data = type_hash_canonical_type(type);

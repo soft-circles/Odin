@@ -387,11 +387,13 @@ Obtain the slice, pointing to the contents of `any`.
 This procedure returns the slice, pointing to the contents of the specified
 value of the `any` type.
 */
+when !ODIN_NO_RTTI {
 @(require_results)
 any_to_bytes :: proc "contextless" (val: any) -> []byte {
 	ti := type_info_of(val.id)
 	size := ti != nil ? ti.size : 0
 	return transmute([]byte)Raw_Slice{val.data, size}
+}
 }
 
 /*

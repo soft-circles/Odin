@@ -4625,8 +4625,6 @@ gb_internal lbValue lb_build_unary_and(lbProcedure *p, Ast *expr) {
 				}
 				lbValue data_ptr = lb_emit_struct_ev(p, v, 0);
 				if (do_type_check) {
-					GB_ASSERT(!build_context.no_rtti);
-
 					lbValue any_id = lb_emit_struct_ev(p, v, 1);
 
 					isize arg_count = 6;
