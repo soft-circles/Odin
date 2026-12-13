@@ -18,9 +18,10 @@
 # mesh contact gathers.
 # Features: BOX3D_JOINTS and BOX3D_SHAPES name the joint and shape types to keep, all of them by default, for example
 # BOX3D_JOINTS="mover pogo" BOX3D_SHAPES="capsule hull mesh". A left out joint type is never solved and its solver
-# compiles out of the dispatch, as do the compound, height and mesh shapes' routines (a compound's mesh children
-# keep theirs); capsule, hull and sphere code stays. Creating a left out shape type returns a null id, and
-# b3Shape_SetMesh does nothing without mesh. Keeping capsule keeps sphere, which a capsule shorter than
+# compiles out of the dispatch, as do the compound, height and mesh shapes' routines, a compound's mesh children
+# included; capsule, hull and sphere code stays. Creating a left out shape type returns a null id, and
+# b3Shape_SetMesh does nothing without mesh. Without mesh and height, mesh.c, mesh_contact.c and triangle_manifold.c
+# stay out of the archive, so a call that reaches them fails to link. Keeping capsule keeps sphere, which a capsule shorter than
 # B3_LINEAR_SLOP becomes.
 # BOX3D_CONTINUOUS=0, BOX3D_SENSORS=0 and BOX3D_NAMES=0 compile out continuous collision, sensors and names.
 # Code generation: -O2 with functions aligned to BOX3D_ALIGN_FUNCTIONS (8) bytes, and BOX3D_CFLAGS appended to every
@@ -67,6 +68,7 @@ type_mask() {
 }
 type_flags=""
 archive=libbox3d.a
+left_out=
 if [ -n "${BOX3D_JOINTS:-}" ]; then
 	type_flags="$type_flags -DB3_JOINT_TYPES=$(type_mask "$joint_names" "$BOX3D_JOINTS")u"
 fi
@@ -74,6 +76,7 @@ if [ -n "${BOX3D_SHAPES:-}" ]; then
 	shapes=$BOX3D_SHAPES
 	case " $(echo $shapes) " in *" capsule "*) shapes="$shapes sphere" ;; esac
 	case " $(echo $shapes) " in *" mesh "*) ;; *) archive=libbox3d_no_mesh.a ;; esac
+	case " $(echo $shapes) " in *" mesh "* | *" height "*) ;; *) left_out="src/mesh.c src/mesh_contact.c src/triangle_manifold.c" ;; esac
 	type_flags="$type_flags -DB3_SHAPE_TYPES=$(type_mask "$shape_names" "$shapes")u"
 fi
 align_functions=${BOX3D_ALIGN_FUNCTIONS:-8}
@@ -88,6 +91,7 @@ objects=build/n64
 rm -rf "$objects"
 mkdir -p "$out" "$objects"
 for src in src/*.c; do
+	case " $left_out " in *" $src "*) continue ;; esac
 	"$cc" -c -std=gnu17 -O2 -g -DN64 -DNDEBUG -DBOX3D_DISABLE_SIMD -DB3_MAX_WORLDS="$max_worlds" \
 		-DB3_FORCE_OVERFLOW=1 -DB3_DISABLE_RECORDING -DB3_ARENA_CAPACITY="$arena_capacity" $memory_flags \
 		$type_flags -DB3_ENABLE_CONTINUOUS="${BOX3D_CONTINUOUS:-1}" \
