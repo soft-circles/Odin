@@ -615,6 +615,14 @@ ensures. Boot code that sets it from Odin declares `_gp` zero-sized
 side must place it in small data, as GCC and clang do at `-G 8`; one placed
 farther from `_gp` fails the link with a `R_MIPS_GPREL16` overflow.
 
+`-no-rtti` drops the type info table, which a release ROM rarely needs. Unlike
+on other targets, `-target:n64 -no-rtti` keeps `any`, typeid constants and
+their comparisons, `switch v in a`, `a.(T)`, and `for x in Enum`, which reads a
+constant array of the enum's values. `type_info_of`, `typeid_of` and
+`mem.any_to_bytes` are refused, since each needs the table. The range of an
+enum or a `bit_set` of one, and typeid constants, now also build under
+`-no-rtti` on freestanding targets and `-bedrock`, where `any` stays refused.
+
 The current runtime is single-threaded and has no TLS runtime. Callback,
 interrupt, timer, thread, and TLS context propagation are not supported.
 

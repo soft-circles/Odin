@@ -14,12 +14,13 @@ HERE = Path(__file__).parent
 ENUM_ARRAY_LABEL = r'^"?((?:\.L|\$)?\$enum_range_values-[^:"\n]*)"?:$'
 
 
-def build(directory, fixture, target, *options):
-    out = Path(directory) / f"{fixture}.S"
+def build(directory, fixture, target, *options, modules="-use-single-module"):
+    out = Path(directory) / fixture / f"{fixture}.S"
+    out.parent.mkdir(exist_ok=True)
     result = subprocess.run([str(ODIN), "build", str(HERE / fixture), f"-target:{target}", "-no-rtti", *options,
-                             "-build-mode:asm", "-no-entry-point", "-use-single-module", f"-out:{out}"],
+                             "-build-mode:asm", "-no-entry-point", modules, f"-out:{out}"],
                             capture_output=True, text=True)
-    return result, out.read_text() if result.returncode == 0 else ""
+    return result, "".join(path.read_text() for path in sorted(out.parent.glob("*.S"))) if result.returncode == 0 else ""
 
 
 def data_block(assembly, label_prefix):
@@ -36,6 +37,10 @@ class NoRttiOnN64(unittest.TestCase):
             cls.result, cls.assembly = build(directory, "fixture", "n64", "-o:none")
             cls.refused, _ = build(directory, "type_info_of", "n64", "-o:none")
             cls.other_target, _ = build(directory, "fixture", "freestanding_amd64_sysv", "-o:none")
+            (Path(directory) / "release").mkdir()
+            cls.release, cls.release_assembly = build(Path(directory) / "release", "fixture", "n64", "-o:speed",
+                                                      "-no-type-assert", "-no-bounds-check",
+                                                      modules="-use-separate-modules")
 
     def test_the_fixture_builds(self):
         self.assertEqual(self.result.returncode, 0, self.result.stderr)
@@ -51,6 +56,11 @@ class NoRttiOnN64(unittest.TestCase):
 
     def test_ranges_over_an_enum_share_one_array_and_an_empty_enum_has_none(self):
         self.assertEqual(len(re.findall(ENUM_ARRAY_LABEL, self.assembly, re.M)), 10)
+
+    def test_a_release_build_in_separate_modules_emits_no_type_info_table(self):
+        self.assertEqual(self.release.returncode, 0, self.release.stderr)
+        self.assertNotIn(".odinti", self.release_assembly)
+        self.assertNotIn("__$type_info_data", self.release_assembly)
 
     def test_type_info_of_stays_refused(self):
         self.assertNotEqual(self.refused.returncode, 0)

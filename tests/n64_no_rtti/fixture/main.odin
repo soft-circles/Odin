@@ -132,6 +132,28 @@ assert_i32 :: proc "contextless" (a: any) -> i32 {
 }
 
 @(export)
+cast_i32 :: proc "contextless" (a: any) -> i32 {
+	return a.(i32)
+}
+
+@(export)
+try_i32 :: proc "contextless" (a: any) -> (i32, bool) {
+	v, ok := a.(i32)
+	return v, ok
+}
+
+@(export)
+measure :: proc "contextless" (a: any) -> int {
+	switch v in a {
+	case i32:
+		return int(v)
+	case string:
+		return len(v)
+	}
+	return -1
+}
+
+@(export)
 sum_shades :: proc "contextless" () -> int {
 	s := 0
 	for shade in Shade {
