@@ -8,6 +8,7 @@ import "core:c"
 ENABLE_VALIDATION :: false
 
 BOX3D_SHARED :: #config(BOX3D_SHARED, false)
+BOX3D_MESH :: #config(BOX3D_MESH, true)
 
 @(private)
 LIB_PATH :: (
@@ -17,12 +18,17 @@ LIB_PATH :: (
 	else "lib/darwin/libbox3d.a"      when ODIN_OS == .Darwin && (ODIN_ARCH == .amd64 || ODIN_ARCH == .arm64) && !BOX3D_SHARED
 	else "lib/box3ddll.lib"           when ODIN_OS == .Windows && BOX3D_SHARED
 	else "lib/box3d.lib"              when ODIN_OS == .Windows
-	else "lib/n64/libbox3d.a"         when ODIN_OS == .N64
+	else "lib/n64/libbox3d.a"         when ODIN_OS == .N64 && BOX3D_MESH
+	else "lib/n64/libbox3d_no_mesh.a" when ODIN_OS == .N64
 	else ""
 )
 
 @(private)
-BUILD_SCRIPT :: "build_n64.sh\" with N64_INST set to the libdragon SDK" when ODIN_OS == .N64 else "build.sh\""
+BUILD_SCRIPT :: (
+	     "build_n64.sh\" with N64_INST set to the libdragon SDK"                               when ODIN_OS == .N64 && BOX3D_MESH
+	else "build_n64.sh\" with N64_INST set to the libdragon SDK and BOX3D_SHAPES without mesh" when ODIN_OS == .N64
+	else "build.sh\""
+)
 
 when LIB_PATH != "" {
 	when !#exists(LIB_PATH) {
