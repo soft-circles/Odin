@@ -35,6 +35,13 @@ class ValidateSdkTests(unittest.TestCase):
 			path.touch(mode=0o755)
 		return temporary, root
 
+	def test_accepts_sdk_without_gnu_toolchain(self):
+		temporary, root = self.create_sdk()
+		self.addCleanup(temporary.cleanup)
+		for name in ("g++", "gcc", "objdump", "size", "strip"):
+			(root / "bin" / f"mips64-elf-{name}").unlink(missing_ok=True)
+		self.assertIsNone(validate_sdk.validate_sdk(root))
+
 	def test_accepts_sdk_without_matching_recipe_or_version_metadata(self):
 		for metadata in (None, "not JSON", '{"hash":"local-development","dirty":true}'):
 			with self.subTest(metadata=metadata):
