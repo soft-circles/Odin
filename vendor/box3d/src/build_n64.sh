@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
-# Builds lib/n64/libbox3d.a for -target:n64 with the libdragon SDK at N64_INST, or lib/n64/libbox3d_no_mesh.a when
+# Builds lib/n64/libbox3d.a for -target:n64 with the LLVM fork's clang and llvm-ar, from ODIN_N64_LLVM_BIN or else
+# LLVM_CONFIG's bindir, against the C headers of the libdragon SDK at N64_INST, or lib/n64/libbox3d_no_mesh.a when
 # BOX3D_SHAPES leaves mesh out; vendor:box3d links the latter with -define:BOX3D_MESH=false.
 # Flags follow libdragon's N64_CFLAGS without its warnings, -ftrivial-auto-var-init=pattern and the -ffast-math group,
 # so Box3D keeps IEEE semantics, and with NDEBUG, which turns B3_ASSERT off. Scalar math (BOX3D_DISABLE_SIMD), and
@@ -25,10 +26,12 @@
 # shorter than B3_LINEAR_SLOP becomes.
 # BOX3D_CONTINUOUS=0, BOX3D_SENSORS=0 and BOX3D_NAMES=0 compile out continuous collision, sensors and names.
 # Code generation: -O2 with functions aligned to BOX3D_ALIGN_FUNCTIONS (8) bytes, and BOX3D_CFLAGS appended to every
-# compile. The objects carry no GCC LTO sections, because ld.lld, which links the ROM, cannot read them.
+# compile. clang has no vr4300 CPU, so it targets mips3 as foreign C does, and it reports GCC 4.4, so newlib's math.h
+# classifies floats with builtins, as under GCC, rather than calling __fpclassifyf, which no ROM links.
 set -e
 
 : "${N64_INST:?Set N64_INST to the libdragon SDK}"
+llvm_bin=${ODIN_N64_LLVM_BIN:-$("${LLVM_CONFIG:?Set ODIN_N64_LLVM_BIN or LLVM_CONFIG to the LLVM fork}" --bindir)}
 ODIN_ROOT=${ODIN_ROOT:-$(cd "$(dirname "$0")/../../.." && pwd)}
 max_worlds=${BOX3D_MAX_WORLDS:-1}
 arena_capacity=${BOX3D_ARENA_CAPACITY:-16384}
@@ -82,8 +85,8 @@ if [ -n "${BOX3D_SHAPES:-}" ]; then
 fi
 align_functions=${BOX3D_ALIGN_FUNCTIONS:-8}
 extra_cflags=${BOX3D_CFLAGS:-}
-cc="$N64_INST/bin/mips64-elf-gcc"
-ar="$N64_INST/bin/mips64-elf-ar"
+cc="$llvm_bin/clang"
+ar="$llvm_bin/llvm-ar"
 
 cd "$ODIN_ROOT/vendor/box3d/src" || exit 1
 
@@ -97,7 +100,7 @@ for src in src/*.c; do
 		-DB3_FORCE_OVERFLOW=1 -DB3_DISABLE_RECORDING -DB3_ARENA_CAPACITY="$arena_capacity" $memory_flags \
 		$type_flags -DB3_ENABLE_CONTINUOUS="${BOX3D_CONTINUOUS:-1}" \
 		-DB3_ENABLE_SENSORS="${BOX3D_SENSORS:-1}" -DB3_ENABLE_NAMES="${BOX3D_NAMES:-1}" \
-		-march=vr4300 -mtune=vr4300 -mabi=o64 \
+		--target=mips64-elf -march=mips3 -mabi=o64 -mno-abicalls -fno-pic -fgnuc-version=4.4 \
 		-I"$N64_INST/mips64-elf/include/newlib_overrides" -I"$N64_INST/mips64-elf/include" -include ktls.h \
 		-falign-functions="$align_functions" -ffunction-sections -fdata-sections -ffile-prefix-map="$PWD"= \
 		-Werror=incompatible-pointer-types $extra_cflags \

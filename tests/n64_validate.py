@@ -67,8 +67,6 @@ def full_stages(sdk: Path, runner: str, artifacts: Path) -> list[Stage]:
     environment = {
         "N64_INST": str(sdk), "ARES_TEST": runner, "ODIN": str(ODIN_ROOT / "odin"),
         "N64_VALIDATION_MODE": "full",
-        "MIPS_O64_GCC": str(sdk / "bin/mips64-elf-gcc"),
-        "MIPS_O64_OBJDUMP": str(sdk / "bin/mips64-elf-objdump"),
     }
     rom = str(artifacts / "runtime.z64")
     asm_rom = str(artifacts / "asm.z64")

@@ -16,11 +16,6 @@ REQUIRED_FILES = (
 REQUIRED_TOOLS = (
 	"bin/ed64romconfig",
 	"bin/mkdfs",
-	"bin/mips64-elf-g++",
-	"bin/mips64-elf-gcc",
-	"bin/mips64-elf-objdump",
-	"bin/mips64-elf-size",
-	"bin/mips64-elf-strip",
 	"bin/n64dso",
 	"bin/n64dso-extern",
 	"bin/n64dso-msym",

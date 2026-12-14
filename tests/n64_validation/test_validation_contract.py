@@ -77,6 +77,12 @@ class ValidationContract(unittest.TestCase):
         self.assertNotIn("cmake", repr(stages))
         self.assertNotIn("build_odin", repr(stages))
 
+    def test_full_leaves_the_gnu_tools_to_the_caller(self):
+        for stage in driver.full_stages(Path("/sdk"), "/runner", Path("/artifacts")):
+            with self.subTest(stage=stage.name):
+                self.assertNotIn("MIPS_O64_GCC", stage.environment)
+                self.assertNotIn("MIPS_O64_OBJDUMP", stage.environment)
+
     def test_first_failure_stops_and_retains_log(self):
         with tempfile.TemporaryDirectory() as directory:
             stages = [

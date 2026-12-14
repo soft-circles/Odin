@@ -1520,6 +1520,11 @@ class N64EndToEndBuildTests(unittest.TestCase):
 	def build(self, app: Path, *arguments: str, **options) -> subprocess.CompletedProcess[str]:
 		return run_build(app, "-no-crt", f"-n64-sdk:{EMBEDDER_DIR / 'n64_embedder.sdk'}", *arguments, **options)
 
+	def llvm_tool(self, name: str) -> Path:
+		llvm = llvm_bindir()
+		self.assertIsNotNone(llvm, "set ODIN_N64_LLVM_BIN or LLVM_CONFIG to inspect the build with the fork's LLVM tools")
+		return llvm / name
+
 	def test_foreign_objects_and_archives_are_preserved_for_the_rom_link(self):
 		app = self.root / "foreign inputs"
 		app.mkdir()
@@ -1597,7 +1602,7 @@ class N64EndToEndBuildTests(unittest.TestCase):
 			{"0-helper.o", "1-vr4300.o", "2-rsp_vector.o", "3-probe.o", "4-probe.o"},
 		)
 		symbols = subprocess.run(
-			[str(self.sdk / "bin/mips64-elf-nm"), str(app / "sources.n64-build" / "odin-n64.elf")],
+			[str(self.llvm_tool("llvm-nm")), str(app / "sources.n64-build" / "odin-n64.elf")],
 			text=True,
 			stdout=subprocess.PIPE,
 			stderr=subprocess.STDOUT,
@@ -1646,16 +1651,16 @@ class N64EndToEndBuildTests(unittest.TestCase):
 
 	def assert_wraps_rsp_sections(self, foreign: Path, job: str, stem: str):
 		run = lambda tool, *arguments: subprocess.run(
-			[str(self.sdk / "bin" / tool), *arguments],
+			[str(self.llvm_tool(tool)), *arguments],
 			stdout=subprocess.PIPE,
 			stderr=subprocess.STDOUT,
 			check=True,
 		).stdout
 		values = {}
-		for line in run("mips64-elf-nm", str(foreign / f"{job}.o")).decode().splitlines():
+		for line in run("llvm-nm", str(foreign / f"{job}.o")).decode().splitlines():
 			value, kind, name = line.split(" ", 2)
 			values[name] = (int(value, 16), kind)
-		run("mips64-elf-objcopy", "-O", "binary", "-j", ".data", str(foreign / f"{job}.o"), str(foreign / f"{job}.wrapped.bin"))
+		run("llvm-objcopy", "-O", "binary", "-j", ".data", str(foreign / f"{job}.o"), str(foreign / f"{job}.wrapped.bin"))
 		wrapped = (foreign / f"{job}.wrapped.bin").read_bytes()
 		for section in ("text", "data", "meta"):
 			expected = (foreign / f"{job}.{section}.bin").read_bytes()
