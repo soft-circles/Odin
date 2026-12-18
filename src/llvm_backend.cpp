@@ -2726,7 +2726,12 @@ gb_internal GB_COMPARE_PROC(llvm_global_entity_cmp) {
 		return cast(i32)(x->kind - y->kind);
 	}
 
-	i32 cmp = 0;
+	// NOTE: token_pos_cmp orders by byte offset before file, which interleaves the files and lets an edit to one
+	// file reorder its procedures among every other file's, so order by file first
+	i32 cmp = string_compare(get_file_path_string(x->token.pos.file_id), get_file_path_string(y->token.pos.file_id));
+	if (cmp) {
+		return cmp;
+	}
 	cmp = token_pos_cmp(x->token.pos, y->token.pos);
 	if (cmp) {
 		return cmp;
