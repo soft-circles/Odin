@@ -332,6 +332,45 @@ class N64OptionValidationTests(unittest.TestCase):
 		self.assertIn("you cannot import a .c file", host.stdout)
 
 
+class DependencyExportTests(unittest.TestCase):
+	def setUp(self):
+		if not ODIN.is_file():
+			self.skipTest(f"Odin compiler not found: {ODIN}")
+		self.temporary = tempfile.TemporaryDirectory(prefix="odin-dependency-export-test-")
+		self.addCleanup(self.temporary.cleanup)
+		self.root = Path(self.temporary.name).resolve()
+
+	def test_the_json_export_names_the_missing_paths_a_build_probed_and_its_foreign_files(self):
+		app = self.root / "app"
+		app.mkdir()
+		(app / "present.txt").write_text("present", encoding="utf-8")
+		(app / "helper.a").write_text("archive", encoding="utf-8")
+		(app / "exported.a").write_text("archive", encoding="utf-8")
+		(app / "main.odin").write_text(
+			"package dependency_export\n\n"
+			"PRESENT :: #load(\"present.txt\", string)\n"
+			"ABSENT :: #exists(\"absent.txt\")\n"
+			"DEFAULTED :: #load(\"defaulted.txt\", string) or_else \"\"\n\n"
+			"foreign import helper \"helper.a\"\n"
+			"foreign import libc \"system:c\"\n"
+			"when PRESENT != \"\" {\n\t@(export)\n\tforeign import exported \"exported.a\"\n}\n\n"
+			"@(default_calling_convention=\"c\")\n"
+			"foreign helper {\n\thelper_value :: proc() -> i32 ---\n}\n\n"
+			"main :: proc() {\n\t_ = PRESENT\n\t_ = ABSENT\n\t_ = DEFAULTED\n}\n",
+			encoding="utf-8",
+		)
+		exported = self.root / "dependencies.json"
+		result = run_host_build(
+			app, "-build-mode:obj", f"-out:{self.root / 'app.o'}",
+			"-export-dependencies:json", f"-export-dependencies-file:{exported}",
+		)
+		self.assertEqual(result.returncode, 0, result.stdout)
+		dependencies = json.loads(exported.read_text(encoding="utf-8"))
+		self.assertIn(str(app / "main.odin"), dependencies["source_files"])
+		self.assertEqual(dependencies["load_files"], [str(app / "present.txt")])
+		self.assertEqual(dependencies["missing_files"], [str(app / "absent.txt"), str(app / "defaulted.txt")])
+		self.assertEqual(dependencies["foreign_files"], [str(app / "exported.a"), str(app / "helper.a")])
+
 class N64SdkDiscoveryTests(unittest.TestCase):
 	def setUp(self):
 		if not ODIN.is_file():

@@ -24,6 +24,9 @@ The SDK description tests run the stub tools against an SDK that owns its
 startup, linker script and packaging tools, pin each description diagnostic, and
 check that N64_BUILD.md's copy of libdragon's description runs the built-in one's
 commands.
+The dependency export test checks that `-export-dependencies:json` names, beside the
+files a build read, the paths `#exists` and `#load ... or_else` found missing and the
+files its foreign imports name, leaving out `system:` libraries.
 The SDK discovery tests cover required files/tools, against fixture SDKs of empty
 files, and custom SDKs with absent,
 unrecognized or locally modified version metadata. A stub link driver that
