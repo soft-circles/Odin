@@ -371,6 +371,27 @@ class DependencyExportTests(unittest.TestCase):
 		self.assertEqual(dependencies["missing_files"], [str(app / "absent.txt"), str(app / "defaulted.txt")])
 		self.assertEqual(dependencies["foreign_files"], [str(app / "exported.a"), str(app / "helper.a")])
 
+	def test_the_json_export_names_each_directory_a_build_loaded(self):
+		app = self.root / "app"
+		(app / "assets" / "nested").mkdir(parents=True)
+		(app / "assets" / "first.txt").write_text("first", encoding="utf-8")
+		(app / "assets" / "nested" / "inner.txt").write_text("inner", encoding="utf-8")
+		(app / "main.odin").write_text(
+			"package dependency_export\n\n"
+			"ASSETS := #load_directory(\"assets\")\n\n"
+			"main :: proc() {\n\t_ = len(ASSETS)\n}\n",
+			encoding="utf-8",
+		)
+		exported = self.root / "dependencies.json"
+		result = run_host_build(
+			app, "-build-mode:obj", f"-out:{self.root / 'app.o'}",
+			"-export-dependencies:json", f"-export-dependencies-file:{exported}",
+		)
+		self.assertEqual(result.returncode, 0, result.stdout)
+		dependencies = json.loads(exported.read_text(encoding="utf-8"))
+		self.assertEqual(dependencies["load_files"], [str(app / "assets" / "first.txt")])
+		self.assertEqual(dependencies["load_directories"], [str(app / "assets")])
+
 class N64SdkDiscoveryTests(unittest.TestCase):
 	def setUp(self):
 		if not ODIN.is_file():

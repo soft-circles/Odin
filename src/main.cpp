@@ -3201,6 +3201,15 @@ gb_internal void export_dependencies(Checker *c) {
 	}
 	array_sort(foreign_files, string_cmp);
 
+	auto load_directories = array_make<String>(heap_allocator());
+	defer (array_free(&load_directories));
+	for (auto const &entry : c->info.load_directory_cache) {
+		if (entry.value != nullptr) {
+			array_add(&load_directories, entry.value->path);
+		}
+	}
+	array_sort(load_directories, string_cmp);
+
 	if (build_context.export_dependencies_format == DependenciesExportMake) {
 		String exe_name = path_to_string(heap_allocator(), build_context.build_paths[BuildPath_Output]);
 		defer (gb_free(heap_allocator(), exe_name.text));
@@ -3296,6 +3305,19 @@ gb_internal void export_dependencies(Checker *c) {
 			out = gb_string_appendc(out, "\t\t");
 			json_escape_string(&out, foreign_files[i]);
 			if (i+1 < foreign_files.count) {
+				out = gb_string_appendc(out, ",");
+			}
+			out = gb_string_appendc(out, "\n");
+		}
+
+		out = gb_string_appendc(out, "\t],\n");
+
+		out = gb_string_appendc(out, "\t\"load_directories\": [\n");
+
+		for_array(i, load_directories) {
+			out = gb_string_appendc(out, "\t\t");
+			json_escape_string(&out, load_directories[i]);
+			if (i+1 < load_directories.count) {
 				out = gb_string_appendc(out, ",");
 			}
 			out = gb_string_appendc(out, "\n");
