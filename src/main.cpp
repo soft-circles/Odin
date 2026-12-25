@@ -3153,14 +3153,53 @@ gb_internal void export_dependencies(Checker *c) {
 
 
 	auto load_files = array_make<LoadFileCache *>(heap_allocator());
+	auto missing_files = array_make<LoadFileCache *>(heap_allocator());
 	for (auto const &entry : c->info.load_file_cache) {
 		auto *cache = entry.value;
-		if (!cache || !cache->exists) {
+		if (!cache || cache->outside) {
 			continue;
 		}
-		array_add(&load_files, cache);
+		array_add(cache->exists ? &load_files : &missing_files, cache);
 	}
 	array_sort(load_files, file_cache_sort_cmp);
+	array_sort(missing_files, file_cache_sort_cmp);
+
+	auto foreign_files = array_make<String>(heap_allocator());
+	StringSet foreign_seen = {};
+	string_set_init(&foreign_seen, 64);
+	defer (string_set_destroy(&foreign_seen));
+	auto scopes = array_make<Scope *>(heap_allocator());
+	defer (array_free(&scopes));
+	for (AstPackage *pkg : p->packages) {
+		array_add(&scopes, pkg->scope);
+	}
+	for (AstFile *file : files) {
+		array_add(&scopes, file->scope);
+	}
+	for (Scope *scope : scopes) {
+		if (scope == nullptr) {
+			continue;
+		}
+		for (auto const &entry : scope->elements) {
+			Entity *e = entry.value;
+			if (e == nullptr || e->kind != Entity_LibraryName || e->LibraryName.decl == nullptr) {
+				continue;
+			}
+			ast_node(imp, ForeignImportDecl, e->LibraryName.decl);
+			for (isize i = 0; i < e->LibraryName.paths.count && i < imp->filepaths.count; i++) {
+				Ast *written = imp->filepaths[i];
+				if (written->tav.mode == Addressing_Constant && written->tav.value().kind == ExactValue_String &&
+				    string_starts_with(written->tav.value().value_string, str_lit("system:"))) {
+					continue;
+				}
+				String path = e->LibraryName.paths[i];
+				if (path.len != 0 && !string_set_update(&foreign_seen, path)) {
+					array_add(&foreign_files, path);
+				}
+			}
+		}
+	}
+	array_sort(foreign_files, string_cmp);
 
 	if (build_context.export_dependencies_format == DependenciesExportMake) {
 		String exe_name = path_to_string(heap_allocator(), build_context.build_paths[BuildPath_Output]);
@@ -3231,6 +3270,32 @@ gb_internal void export_dependencies(Checker *c) {
 			out = gb_string_appendc(out, "\t\t");
 			json_escape_string(&out, load_files[i]->path);
 			if (i+1 < load_files.count) {
+				out = gb_string_appendc(out, ",");
+			}
+			out = gb_string_appendc(out, "\n");
+		}
+
+		out = gb_string_appendc(out, "\t],\n");
+
+		out = gb_string_appendc(out, "\t\"missing_files\": [\n");
+
+		for_array(i, missing_files) {
+			out = gb_string_appendc(out, "\t\t");
+			json_escape_string(&out, missing_files[i]->path);
+			if (i+1 < missing_files.count) {
+				out = gb_string_appendc(out, ",");
+			}
+			out = gb_string_appendc(out, "\n");
+		}
+
+		out = gb_string_appendc(out, "\t],\n");
+
+		out = gb_string_appendc(out, "\t\"foreign_files\": [\n");
+
+		for_array(i, foreign_files) {
+			out = gb_string_appendc(out, "\t\t");
+			json_escape_string(&out, foreign_files[i]);
+			if (i+1 < foreign_files.count) {
 				out = gb_string_appendc(out, ",");
 			}
 			out = gb_string_appendc(out, "\n");
@@ -3620,7 +3685,7 @@ gb_internal int print_show_help(String const arg0, String command, String option
 			print_usage_line(2, "Exports dependencies to one of a few formats. Requires `-export-dependencies-file`.");
 			print_usage_line(2, "Available options:");
 				print_usage_line(3, "-export-dependencies:make   Exports in Makefile format");
-				print_usage_line(3, "-export-dependencies:json   Exports in JSON format");
+				print_usage_line(3, "-export-dependencies:json   Exports in JSON format, also naming the paths #exists or #load found missing and the files foreign imports name");
 		}
 
 		if (print_flag("-export-dependencies-file:<filename>")) {
