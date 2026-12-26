@@ -6776,7 +6776,14 @@ gb_internal AstPackage *try_add_import_path(Parser *p, String path, String const
 	MUTEX_GUARD_BLOCK(&p->imported_files_mutex) {
 		AstPackage **found = string_map_get(&p->imported_files, key);
 		if (found != nullptr) {
-			if (package_path) *package_path = (*found)->fullpath;
+			AstPackage *existing = *found;
+			if (package_path) *package_path = existing->fullpath;
+			if (existing->fullpath != path) {
+				if (existing->other_fullpaths.allocator.proc == nullptr) {
+					array_init(&existing->other_fullpaths, permanent_allocator());
+				}
+				array_add(&existing->other_fullpaths, path);
+			}
 			return nullptr;
 		}
 		pkg = permanent_alloc_item<AstPackage>();

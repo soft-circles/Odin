@@ -3216,8 +3216,20 @@ gb_internal void export_dependencies(Checker *c) {
 		if (pkg->fullpath.len != 0) {
 			array_add(&package_directories, pkg->fullpath);
 		}
+		for (String const &other : pkg->other_fullpaths) {
+			array_add(&package_directories, other);
+		}
 	}
 	array_sort(package_directories, string_cmp);
+	{
+		isize unique = 0;
+		for_array(i, package_directories) {
+			if (unique == 0 || package_directories[unique-1] != package_directories[i]) {
+				package_directories[unique++] = package_directories[i];
+			}
+		}
+		array_resize(&package_directories, unique);
+	}
 
 	if (build_context.export_dependencies_format == DependenciesExportMake) {
 		String exe_name = path_to_string(heap_allocator(), build_context.build_paths[BuildPath_Output]);
