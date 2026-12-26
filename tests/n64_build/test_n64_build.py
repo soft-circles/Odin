@@ -413,6 +413,29 @@ class DependencyExportTests(unittest.TestCase):
 		self.assertIn(str(app), dependencies["package_directories"])
 		self.assertIn(str(app / "excluded"), dependencies["package_directories"])
 
+	def test_the_json_export_names_every_folder_an_import_reached_a_package_through(self):
+		app = self.root / "app"
+		(app / "lib").mkdir(parents=True)
+		(app / "lib" / "lib.odin").write_text("package lib\n\nVALUE :: 1\n", encoding="utf-8")
+		(app / "alias").symlink_to("lib", target_is_directory=True)
+		(app / "main.odin").write_text(
+			"package dependency_export\n\n"
+			"import a \"lib\"\n"
+			"import b \"alias\"\n\n"
+			"main :: proc() { _ = a.VALUE + b.VALUE }\n",
+			encoding="utf-8",
+		)
+		exported = self.root / "dependencies.json"
+		result = run_host_build(
+			app, "-build-mode:obj", f"-out:{self.root / 'app.o'}",
+			"-export-dependencies:json", f"-export-dependencies-file:{exported}",
+		)
+		self.assertEqual(result.returncode, 0, result.stdout)
+		folders = json.loads(exported.read_text(encoding="utf-8"))["package_directories"]
+		self.assertIn(str(app / "lib"), folders)
+		self.assertIn(str(app / "alias"), folders)
+		self.assertEqual(len(folders), len(set(folders)))
+
 class N64SdkDiscoveryTests(unittest.TestCase):
 	def setUp(self):
 		if not ODIN.is_file():
