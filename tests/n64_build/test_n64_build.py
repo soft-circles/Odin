@@ -392,6 +392,27 @@ class DependencyExportTests(unittest.TestCase):
 		self.assertEqual(dependencies["load_files"], [str(app / "assets" / "first.txt")])
 		self.assertEqual(dependencies["load_directories"], [str(app / "assets")])
 
+	def test_the_json_export_names_each_package_folder_even_one_with_no_files_built(self):
+		app = self.root / "app"
+		(app / "excluded").mkdir(parents=True)
+		(app / "excluded" / "excluded.odin").write_text("#+build windows\npackage excluded\n", encoding="utf-8")
+		(app / "main.odin").write_text(
+			"package dependency_export\n\n"
+			"import _ \"excluded\"\n\n"
+			"main :: proc() {}\n",
+			encoding="utf-8",
+		)
+		exported = self.root / "dependencies.json"
+		result = run_host_build(
+			app, "-build-mode:obj", f"-out:{self.root / 'app.o'}",
+			"-export-dependencies:json", f"-export-dependencies-file:{exported}",
+		)
+		self.assertEqual(result.returncode, 0, result.stdout)
+		dependencies = json.loads(exported.read_text(encoding="utf-8"))
+		self.assertNotIn(str(app / "excluded" / "excluded.odin"), dependencies["source_files"])
+		self.assertIn(str(app), dependencies["package_directories"])
+		self.assertIn(str(app / "excluded"), dependencies["package_directories"])
+
 class N64SdkDiscoveryTests(unittest.TestCase):
 	def setUp(self):
 		if not ODIN.is_file():

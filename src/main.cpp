@@ -3210,6 +3210,15 @@ gb_internal void export_dependencies(Checker *c) {
 	}
 	array_sort(load_directories, string_cmp);
 
+	auto package_directories = array_make<String>(heap_allocator());
+	defer (array_free(&package_directories));
+	for (AstPackage *pkg : p->packages) {
+		if (pkg->fullpath.len != 0) {
+			array_add(&package_directories, pkg->fullpath);
+		}
+	}
+	array_sort(package_directories, string_cmp);
+
 	if (build_context.export_dependencies_format == DependenciesExportMake) {
 		String exe_name = path_to_string(heap_allocator(), build_context.build_paths[BuildPath_Output]);
 		defer (gb_free(heap_allocator(), exe_name.text));
@@ -3318,6 +3327,19 @@ gb_internal void export_dependencies(Checker *c) {
 			out = gb_string_appendc(out, "\t\t");
 			json_escape_string(&out, load_directories[i]);
 			if (i+1 < load_directories.count) {
+				out = gb_string_appendc(out, ",");
+			}
+			out = gb_string_appendc(out, "\n");
+		}
+
+		out = gb_string_appendc(out, "\t],\n");
+
+		out = gb_string_appendc(out, "\t\"package_directories\": [\n");
+
+		for_array(i, package_directories) {
+			out = gb_string_appendc(out, "\t\t");
+			json_escape_string(&out, package_directories[i]);
+			if (i+1 < package_directories.count) {
 				out = gb_string_appendc(out, ",");
 			}
 			out = gb_string_appendc(out, "\n");
