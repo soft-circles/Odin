@@ -305,6 +305,10 @@ verify_temp_allocator :: proc() -> bool {
 		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:TEMP_RESET\n")
 		return false
 	}
+	if !bytes_have_pattern(first, 32, 0x80) {
+		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:TEMP_RESET_WRITES\n")
+		return false
+	}
 	second, second_err := alloc(64, 32, temp)
 	if second_err != .None || second != first || !bytes_are_zero(second, 64) {
 		embedder.log("ODIN_N64_RUNTIME_FAIL:v2:TEMP_RESET_REUSE_ZERO\n")
