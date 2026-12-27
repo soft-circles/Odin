@@ -257,10 +257,12 @@ png_invalid_ancillary_chunks_are_rejected :: proc(t: ^testing.T) {
 	defer delete(itxt_bad_utf8)
 	append(&itxt_bad_utf8, 'k', 0, 1, 0, 0, 0)
 	testing.expect_value(t, deflate.compress_zlib(&itxt_bad_utf8, []u8{0xC3, 0x28}), nil)
-	rgb_profile: [dynamic]u8
+	rgb_payload, rgb_profile: [dynamic]u8
+	defer delete(rgb_payload)
 	defer delete(rgb_profile)
+	testing.expect_value(t, deflate.compress_zlib(&rgb_payload, []u8{0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 'm', 'n', 't', 'r', 'R', 'G', 'B', ' ', 'X', 'Y', 'Z', ' '}), nil)
 	append(&rgb_profile, 'p', 0, 0)
-	testing.expect_value(t, deflate.compress_zlib(&rgb_profile, []u8{0, 0, 0, 24, 0, 0, 0, 0, 0, 0, 0, 0, 'm', 'n', 't', 'r', 'R', 'G', 'B', ' ', 'X', 'Y', 'Z', ' '}), nil)
+	append(&rgb_profile, ..rgb_payload[:])
 
 	plte := Png_Test_Chunk{"PLTE", {10, 20, 30, 40, 50, 60}}
 	cases := []Case{
