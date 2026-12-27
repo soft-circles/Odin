@@ -607,6 +607,10 @@ elif tool == "mkdfs":
 	write(arguments[0], b"stub dfs")
 elif tool == "n64tool":
 	write(value_after("--output"), b"stub rom")
+elif tool == "place":
+	with open(arguments[0], "rb") as link_map:
+		record["link_map"] = link_map.read().decode()
+	write(arguments[2], b"placed script")
 elif tool == "ed64romconfig":
 	with open(arguments[-1], "ab") as file:
 		file.write(b" configured")
@@ -1603,6 +1607,45 @@ class N64StubPackagingTests(unittest.TestCase):
 			[(Path(call["program"]).name, call["tool"]) for call in self.calls()],
 			[("ld.lld", "ld.lld"), ("llvm-strip", "llvm-strip"), ("stub pack", "n64tool")],
 		)
+
+	def test_n64_place_links_again_with_the_script_the_pack_writes_from_the_first_links_map(self):
+		sdk, description = self.own_sdk()
+		app = create_app(self.root)
+		output = app / "placed.z64"
+		build = self.intermediates(output)
+
+		result = self.own_sdk_build(app, output, sdk, f"-n64-sdk:{description}", f"-n64-pack:{self.pack}", "-n64-place", "-keep-temp-files")
+
+		self.assertEqual(result.returncode, 0, result.stdout)
+		calls = self.calls()
+		self.assertEqual([call["tool"] for call in calls], ["ld.lld", "place", "ld.lld", "llvm-strip", "n64tool"])
+		first, place, second = calls[:3]
+		script, placed = description.parent / "own.ld", build / "odin-n64.ld"
+		self.assertEqual(place["argv"], ["--n64-tool", "place", str(build / "odin-n64.first.map"), str(script), str(placed)])
+		self.assertEqual(place["link_map"], "stub map")
+		self.assertEqual([argument if argument != "-Town.ld" else f"-T{placed}" for argument in first["argv"]], second["argv"])
+		self.assertIn(f"-T{placed}", second["argv"])
+
+	def test_a_pack_that_cannot_place_the_code_fails_the_build(self):
+		sdk, description = self.own_sdk()
+		self.behaviours.write_text(json.dumps({"place": "exit:3"}), encoding="utf-8")
+		app = create_app(self.root)
+
+		result = self.own_sdk_build(app, app / "placed.z64", sdk, f"-n64-sdk:{description}", f"-n64-pack:{self.pack}", "-n64-place")
+
+		self.assertEqual(result.returncode, 3, result.stdout)
+		self.assertIn("N64 packaging step 'place' failed with exit code 3", result.stdout)
+		self.assertEqual([call["tool"] for call in self.calls()], ["ld.lld", "place"])
+
+	def test_n64_place_needs_a_pack(self):
+		sdk, description = self.own_sdk()
+		app = create_app(self.root)
+
+		result = self.own_sdk_build(app, app / "placed.z64", sdk, f"-n64-sdk:{description}", "-n64-place")
+
+		self.assertNotEqual(result.returncode, 0, result.stdout)
+		self.assertIn("-n64-place needs -n64-pack", result.stdout)
+		self.assertEqual(self.calls(), [])
 
 
 class N64EndToEndBuildTests(unittest.TestCase):

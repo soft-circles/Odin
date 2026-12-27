@@ -482,6 +482,7 @@ enum BuildFlagKind {
 	BuildFlag_N64Assets,
 	BuildFlag_N64Metadata,
 	BuildFlag_N64Pack,
+	BuildFlag_N64Place,
 	BuildFlag_N64CFlags,
 	BuildFlag_N64Dso,
 	BuildFlag_N64NoSmallData,
@@ -920,6 +921,7 @@ gb_internal bool parse_build_flags(Array<String> args) {
 	add_flag(&build_flags, BuildFlag_N64Assets,               str_lit("n64-assets"),                BuildFlagParam_String,  Command__does_build);
 	add_flag(&build_flags, BuildFlag_N64Metadata,             str_lit("n64-metadata"),              BuildFlagParam_String,  Command__does_build);
 	add_flag(&build_flags, BuildFlag_N64Pack,                 str_lit("n64-pack"),                  BuildFlagParam_String,  Command__does_build);
+	add_flag(&build_flags, BuildFlag_N64Place,                str_lit("n64-place"),                 BuildFlagParam_None,    Command__does_build);
 	add_flag(&build_flags, BuildFlag_N64CFlags,               str_lit("n64-cflags"),                BuildFlagParam_String,  Command__does_build);
 	add_flag(&build_flags, BuildFlag_N64Dso,                  str_lit("n64-dso"),                   BuildFlagParam_String,  Command__does_build, true);
 	add_flag(&build_flags, BuildFlag_N64NoSmallData,          str_lit("n64-no-small-data"),         BuildFlagParam_None,    Command__does_build);
@@ -1713,6 +1715,10 @@ gb_internal bool parse_build_flags(Array<String> args) {
 							} else {
 								bad_flags = true;
 							}
+							break;
+						case BuildFlag_N64Place:
+							build_context.n64.place = true;
+							build_context.n64_rom_options_given = true;
 							break;
 						case BuildFlag_N64CFlags:
 							GB_ASSERT(value.kind == ExactValue_String);
@@ -4051,6 +4057,11 @@ gb_internal int print_show_help(String const arg0, String command, String option
 			print_usage_line(2, "Runs <executable> --n64-tool <tool> <arguments> in place of the SDK's mkdfs, n64tool,");
 			print_usage_line(2, "ed64romconfig and n64elfcompress, for each of them the SDK description declares,");
 			print_usage_line(2, "which the SDK then need not provide.");
+		}
+		if (print_flag("-n64-place")) {
+			print_usage_line(2, "Links the ROM twice: after the first link, runs -n64-pack's");
+			print_usage_line(2, "<executable> --n64-tool place <link map> <linker script> <output>,");
+			print_usage_line(2, "and links again with the linker script it writes to <output>.");
 		}
 		if (print_flag("-n64-dso:<name>=<source>[,<source>...]")) {
 			print_usage_line(2, "Builds a DSO module from the sources into the -n64-assets directory as <name>, with its");

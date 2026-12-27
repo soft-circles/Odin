@@ -64,6 +64,9 @@ the ROM title defaults to the package directory name.
 Two `-n64-pack` tests check that the named executable runs in place of
 the SDK's mkdfs, n64tool, ed64romconfig and n64elfcompress, which the SDK then
 need not hold, and that a non-executable one is rejected.
+The `-n64-place` tests check that the pack gets the first link's map and the
+linker script, that the second link uses the script it writes, and that a pack
+that fails, or none at all, fails the build.
 The [canonical option table](../../N64_BUILD.md#rom-configuration-options) and
 [maintainer intermediates contract](../../N64_MAINTAINERS.md#intermediates-and-cleanup-guarantees)
 own the behavior exercised here.
