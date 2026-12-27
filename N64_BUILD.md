@@ -269,42 +269,21 @@ description, its linker script, and an app that defines `_start` and the hooks
 in Odin. `-no-entry-point` stays refused for executables. Without `-no-crt`
 the runtime imports from libc and libdragon as above.
 
-### A gap the link fills
+### Placing code from the link map
 
-A linker script that must leave a gap, such as alignment padding that puts hot
-code at a fixed instruction-cache index, can have the link fill it with code.
-Four assignments mark it:
+Where code should go can depend on the size of all of it, which only the link
+knows. With `-n64-place`, ld.lld links once with the SDK's linker script, and
+the compiler keeps that link's map as `odin-n64.first.map` in the build
+directory. It then runs the `-n64-pack` executable as
 
-```ld
-__odin_n64_fill = .;
-. = . + ((0x6d0 - ABSOLUTE(.)) & 0x3fff);
-__odin_n64_fill_end = .;
-/* ... */
-__odin_n64_fill_from = .;
-*(.text.*)
-__odin_n64_fill_to = .;
+```text
+<executable> --n64-tool place <link map> <linker script> <output>
 ```
 
-When the script contains `__odin_n64_fill = .;`, ld.lld links once as written.
-The compiler then takes the input sections the first map places between
-`__odin_n64_fill_from` and `__odin_n64_fill_to`, largest first, and keeps each
-one that still fits between `__odin_n64_fill` and `__odin_n64_fill_end` after
-its alignment. A section whose name more than one input file uses, or whose name
-holds a quote or a control character, stays where it is. It writes a copy of the
-script, `odin-n64.ld` in the build directory, that names each chosen section in
-a quoted pattern with its glob characters escaped, which ld.lld matches
-exactly, after `__odin_n64_fill = .;`,
-keeps the first map as `odin-n64.first.map`, and links again with the copy.
-
-The build fails when the script holds `__odin_n64_fill = .;` more than once,
-when the second link moves `__odin_n64_fill_end`, or when it does not place a
-chosen section where the first map left room for it. So the end of the gap must
-not depend on what precedes it, as an alignment does not; nothing may sit
-between `__odin_n64_fill` and `__odin_n64_fill_end`; and the marks must come
-before every rule that would take the chosen sections. A section moved this way
-loses a `KEEP` it had, so the sections between `__odin_n64_fill_from` and
-`__odin_n64_fill_to` should take none. The copy sits in the build directory,
-where a relative `INCLUDE` in the script would no longer resolve.
+and links again with the linker script the executable writes to `<output>`,
+which is `odin-n64.ld` in the build directory. A relative `INCLUDE` in the
+script no longer resolves from there. The build fails when `-n64-place` comes
+without `-n64-pack`, or when the executable exits with an error.
 
 ## Visible quickstart
 
@@ -364,6 +343,7 @@ they apply only to executable ROM output.
 | `-n64-assets:<directory>` | Existing directory | No DragonFS image is added |
 | `-n64-metadata:<file>` | Existing INI file | No extended metadata is added |
 | `-n64-pack:<executable>` | Existing executable, run as `<executable> --n64-tool <tool> <arguments>` in place of the SDK's `mkdfs`, `n64tool`, `ed64romconfig` and `n64elfcompress` | The SDK's own tools run, and it must provide them |
+| `-n64-place` | Flag with no value; needs `-n64-pack`. [Links twice](#placing-code-from-the-link-map), the second time with a linker script the `-n64-pack` executable writes from the first link's map | The ROM links once |
 | `-n64-cflags:<flags>` | Compiler flags, split on whitespace | Foreign `.c`, `.cpp` and `.S` sources get only the SDK's flags |
 | `-n64-dso:<name>=<sources>` | A `.dso` path under `-n64-assets`, then comma-separated `.c`, `.cpp` or VR4300 `.S` sources; repeatable | No DSO modules are built |
 | `-out:<path>` | Output file path, with optional `.z64` suffix | Package-directory name plus `.z64` |
@@ -700,6 +680,7 @@ replace an existing output.
 | `missing required file` or `missing required executable tool` | Install the missing SDK component or select the complete SDK root. |
 | `-n64-assets requires ... mkdfs` | Install the libdragon host tools into the selected SDK. |
 | `-n64-pack must name an executable` | Point `-n64-pack` at an executable file. |
+| `-n64-place needs -n64-pack` | Pass `-n64-pack:<executable>` too, or drop `-n64-place`. |
 | `-n64-metadata requires ... n64metadata` | Install the libdragon host tools into the selected SDK. |
 | RTC cannot be used with EEPROM | Remove `-n64-rtc` or choose a non-EEPROM save type. |
 | Invalid controller list | Use 1–4 semicolon-separated declarations; keep attachment commas inside one declaration. |

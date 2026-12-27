@@ -25,5 +25,6 @@ struct N64BuildSettings {
 	Array<String> dso_odin_flags; // this command line's flags an Odin package module is built with; see n64_build_dsos
 	String compiler;              // this compiler's executable, which builds Odin package modules
 	bool   rtc;
+	bool   place;                 // -n64-place: the pack writes the script of a second link from the first one's map
 	bool   no_small_data;         // -n64-no-small-data: no .sdata or .sbss and no $gp-relative access, as in a DSO
 };
