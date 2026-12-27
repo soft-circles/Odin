@@ -28,6 +28,8 @@ enum TargetOsKind : u16 {
 	TargetOs_orca,
 	TargetOs_n64,
 
+	TargetOs_uefi,
+
 	TargetOs_freestanding,
 
 	TargetOs_COUNT,
@@ -46,6 +48,8 @@ gb_global String target_os_names[TargetOs_COUNT] = {
 	str_lit("js"),
 	str_lit("orca"),
 	str_lit("n64"),
+
+	str_lit("uefi"),
 
 	str_lit("freestanding"),
 };
@@ -951,6 +955,14 @@ gb_global TargetMetrics target_freestanding_amd64_win64 = {
 	TargetABI_Win64,
 };
 
+gb_global TargetMetrics target_uefi_amd64 = {
+	TargetOs_uefi,
+	TargetArch_amd64,
+	8, 8, AMD64_MAX_ALIGNMENT, 512,
+	str_lit("x86_64-pc-windows-msvc"),
+	TargetABI_Win64,
+};
+
 gb_global TargetMetrics target_freestanding_amd64_mingw = {
 	TargetOs_freestanding,
 	TargetArch_amd64,
@@ -1028,6 +1040,8 @@ gb_global NamedTargetMetrics named_targets[] = {
 	{ str_lit("wasi_wasm32"),         &target_wasi_wasm32 },
 	{ str_lit("js_wasm32"),           &target_js_wasm32 },
 	{ str_lit("orca_wasm32"),         &target_orca_wasm32 },
+
+	{ str_lit("uefi_amd64"),          &target_uefi_amd64 },
 
 	{ str_lit("freestanding_wasm64p32"), &target_freestanding_wasm64p32 },
 	{ str_lit("js_wasm64p32"),           &target_js_wasm64p32 },
@@ -2023,6 +2037,13 @@ gb_internal void init_build_context(TargetMetrics *cross_target, Subtarget subta
 	if (bc->ODIN_WINDOWS_SUBSYSTEM == Windows_Subsystem_UNKNOWN && bc->metrics.os == TargetOs_windows) {
 		bc->ODIN_WINDOWS_SUBSYSTEM = Windows_Subsystem_CONSOLE;
 	}
+	if (bc->metrics.os == TargetOs_uefi) {
+		if (bc->ODIN_WINDOWS_SUBSYSTEM == Windows_Subsystem_UNKNOWN) {
+			bc->ODIN_WINDOWS_SUBSYSTEM = Windows_Subsystem_EFI_APPLICATION;
+		}
+		bc->no_crt          = true;
+		bc->no_thread_local = true;
+	}
 
 	if (subtarget == Subtarget_Android) {
 		switch (build_context.build_mode) {
@@ -2149,7 +2170,7 @@ gb_internal void init_build_context(TargetMetrics *cross_target, Subtarget subta
 		}
 	}
 
-	if (bc->metrics.os == TargetOs_windows) {
+	if (bc->metrics.os == TargetOs_windows || bc->metrics.os == TargetOs_uefi) {
 		switch (bc->metrics.arch) {
 		case TargetArch_amd64:
 			bc->link_flags = str_lit("/machine:x64 ");
@@ -2274,7 +2295,7 @@ gb_internal void init_build_context(TargetMetrics *cross_target, Subtarget subta
 	}
 
 	bc->ODIN_VALGRIND_SUPPORT = false;
-	if (build_context.metrics.os != TargetOs_windows) {
+	if (build_context.metrics.os != TargetOs_windows && build_context.metrics.os != TargetOs_uefi) {
 		switch (bc->metrics.arch) {
 		case TargetArch_amd64:
 			bc->ODIN_VALGRIND_SUPPORT = true;
@@ -2490,7 +2511,6 @@ gb_internal bool init_build_paths(String init_filename) {
 		return true;
 	}
 
-	#if defined(GB_SYSTEM_WINDOWS)
 	if (bc->metrics.os == TargetOs_windows) {
 		if (bc->resource_filepath.len > 0) {
 			bc->build_paths[BuildPath_RES] = path_from_string(ha, bc->resource_filepath);
@@ -2501,9 +2521,15 @@ gb_internal bool init_build_paths(String init_filename) {
 			}
 		}
 
+		char const *radlink_lacks = nullptr;
 		if (bc->metrics.arch == TargetArch_i386) {
+			radlink_lacks = "Windows i386";
+		} else if (bc->build_mode == BuildMode_StaticLibrary) {
+			radlink_lacks = "static libraries";
+		}
+		if (radlink_lacks != nullptr) {
 			if (build_context.linker_choice == Linker_radlink) {
-				gb_printf_err("radlink does not support Windows i386, use -linker:msvc or -linker:lld instead.\n");
+				gb_printf_err("radlink does not support %s, use -linker:msvc or -linker:lld instead.\n", radlink_lacks);
 				return false;
 			}
 			if (build_context.linker_choice == Linker_Default) {
@@ -2511,51 +2537,26 @@ gb_internal bool init_build_paths(String init_filename) {
 			}
 		}
 
+	#if defined(GB_SYSTEM_WINDOWS)
 		if ((bc->command_kind & Command__does_build) && (!bc->ignore_microsoft_magic)) {
 			// NOTE(ic): It would be nice to extend this so that we could specify the Visual Studio version that we want instead of defaulting to the latest.
 			Find_Result find_result = find_visual_studio_and_windows_sdk();
 
-			if (find_result.windows_sdk_version == 0) {
-				gb_printf_err("Windows SDK not found.\n");
-				return false;
+			auto set_path = [&](BuildPath kind, String path) {
+				if (path.len > 0) {
+					bc->build_paths[kind] = path_from_string(ha, path);
+				}
+			};
+			if (find_result.windows_sdk_version != 0 && find_result.windows_sdk_ucrt_library_path.len > 0) {
+				set_path(BuildPath_Win_SDK_Bin_Path, find_result.windows_sdk_bin_path);
+				set_path(BuildPath_Win_SDK_UM_Lib,   find_result.windows_sdk_um_library_path);
+				set_path(BuildPath_Win_SDK_UCRT_Lib, find_result.windows_sdk_ucrt_library_path);
 			}
-
-			if (build_context.linker_choice == Linker_msvc && find_result.vs_exe_path.len == 0) {
-				gb_printf_err("link.exe not found.\n");
-				return false;
-			}
-
-			if (find_result.vs_library_path.len == 0) {
-				gb_printf_err("VS library path not found.\n");
-				return false;
-			}
-
-			if (find_result.windows_sdk_um_library_path.len > 0) {
-				GB_ASSERT(find_result.windows_sdk_ucrt_library_path.len > 0);
-
-				if (find_result.windows_sdk_bin_path.len > 0) {
-					bc->build_paths[BuildPath_Win_SDK_Bin_Path]  = path_from_string(ha, find_result.windows_sdk_bin_path);
-				}
-
-				if (find_result.windows_sdk_um_library_path.len > 0) {
-					bc->build_paths[BuildPath_Win_SDK_UM_Lib]   = path_from_string(ha, find_result.windows_sdk_um_library_path);
-				}
-
-				if (find_result.windows_sdk_ucrt_library_path.len > 0) {
-					bc->build_paths[BuildPath_Win_SDK_UCRT_Lib] = path_from_string(ha, find_result.windows_sdk_ucrt_library_path);
-				}
-
-				if (find_result.vs_exe_path.len > 0) {
-					bc->build_paths[BuildPath_VS_EXE]           = path_from_string(ha, find_result.vs_exe_path);
-				}
-
-				if (find_result.vs_library_path.len > 0) {
-					bc->build_paths[BuildPath_VS_LIB]           = path_from_string(ha, find_result.vs_library_path);
-				}
-			}
+			set_path(BuildPath_VS_EXE, find_result.vs_exe_path);
+			set_path(BuildPath_VS_LIB, find_result.vs_library_path);
 		}
-	}
 	#endif
+	}
 
 	// All the build targets and OSes.
 	String output_extension;
@@ -2575,6 +2576,8 @@ gb_internal bool init_build_paths(String init_filename) {
 			output_extension = STR_LIT("so");
 		} else if (build_context.metrics.os == TargetOs_windows) {
 			output_extension = STR_LIT("exe");
+		} else if (build_context.metrics.os == TargetOs_uefi) {
+			output_extension = STR_LIT("efi");
 		}
 	} else if (build_context.build_mode == BuildMode_DynamicLibrary) {
 		// By default use a .so shared library extension.
@@ -2808,14 +2811,23 @@ gb_internal bool init_build_paths(String init_filename) {
 		}
 	}
 
+	if (build_context.no_crt) {
+		switch (build_context.metrics.os) {
+		case TargetOs_openbsd:
+			gb_printf_err("-no-crt is not supported on OpenBSD, because it only allows system calls made through libc\n");
+			return false;
+		case TargetOs_freebsd:
+		case TargetOs_netbsd:
+			gb_printf_err("-no-crt is not supported on %s, because it has no stable system call interface outside libc\n", build_context.metrics.os == TargetOs_freebsd ? "FreeBSD" : "NetBSD");
+			return false;
+		}
+	}
+
 	bool no_crt_checks_failed = false;
 	if (build_context.no_crt && !build_context.ODIN_DEFAULT_TO_NIL_ALLOCATOR && !build_context.ODIN_DEFAULT_TO_PANIC_ALLOCATOR) {
 		switch (build_context.metrics.os) {
 		case TargetOs_linux:
 		case TargetOs_darwin:
-		case TargetOs_freebsd:
-		case TargetOs_openbsd:
-		case TargetOs_netbsd:
 			gb_printf_err("-no-crt on Unix systems requires either -default-to-nil-allocator or -default-to-panic-allocator to also be present, because the default allocator requires CRT\n");
 			no_crt_checks_failed = true;
 		}
@@ -2826,9 +2838,6 @@ gb_internal bool init_build_paths(String init_filename) {
 		case TargetOs_windows:
 		case TargetOs_linux:
 		case TargetOs_darwin:
-		case TargetOs_freebsd:
-		case TargetOs_openbsd:
-		case TargetOs_netbsd:
 			gb_printf_err("-no-crt requires the -no-thread-local flag to also be present, because the TLS is inaccessible without CRT\n");
 			no_crt_checks_failed = true;
 		}

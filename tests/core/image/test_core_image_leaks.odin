@@ -4,15 +4,18 @@ import "base:runtime"
 import "core:bytes"
 import "core:compress"
 import "core:image"
+import "core:image/bmp"
+import "core:image/bng"
 import "core:image/jpeg"
 import pbm "core:image/netpbm"
+import "core:image/qoi"
+import "core:image/tga"
 import "core:mem"
 import "core:testing"
 
 @(private="file")
 LEAK_KINDS :: bit_set[Stream_Kind]{.Memory, .One_Byte_No_Seek}
 
-@(private="file")
 Leak_Failing_Allocator :: struct {
 	backing: runtime.Allocator,
 	count:   int,
@@ -33,7 +36,6 @@ leak_failing_allocator_proc :: proc(data: rawptr, mode: runtime.Allocator_Mode, 
 	return fa.backing.procedure(fa.backing.data, mode, size, alignment, old_memory, old_size, loc)
 }
 
-@(private="file")
 leak_failing_allocator :: proc(fa: ^Leak_Failing_Allocator) -> runtime.Allocator {
 	return {procedure = leak_failing_allocator_proc, data = fa}
 }
@@ -83,7 +85,6 @@ leak_load_once :: proc(t: ^testing.T, name: string, data: []byte, loader: Contex
 	return
 }
 
-@(private="file")
 leak_sweep_load :: proc(t: ^testing.T, name: string, data: []byte, loader: Context_Loader, options: image.Options, kinds := LEAK_KINDS, loc := #caller_location) {
 	for kind in kinds {
 		total, ok := leak_load_once(t, name, data, loader, options, kind, -1, loc)
@@ -175,6 +176,76 @@ jpeg_app_segments_oom :: proc(t: ^testing.T) {
 }
 
 @(test)
+png_load_oom :: proc(t: ^testing.T) {
+	rgb_raw: [4 * (1 + 4 * 3)]u8
+	for y in 0..<4 {
+		row := y * (1 + 4 * 3)
+		rgb_raw[row] = 0
+		for i in 1..<(1 + 4 * 3) {
+			rgb_raw[row + i] = u8(y * 31 + i * 7)
+		}
+	}
+	zbuf: [dynamic]u8
+	defer delete(zbuf)
+	if !testing.expect_value(t, deflate_zlib_for_test(&zbuf, rgb_raw[:]), nil) {
+		return
+	}
+	split := len(zbuf) / 2
+	rgb_split: [dynamic]u8
+	defer delete(rgb_split)
+	append(&rgb_split, "\x89PNG\r\n\x1a\n")
+	png_chunk_bytes(&rgb_split, "IHDR", {0, 0, 0, 4, 0, 0, 0, 4, 8, 2, 0, 0, 0})
+	png_chunk_bytes(&rgb_split, "tEXt", {'k', 0, 'v'})
+	png_chunk_bytes(&rgb_split, "bKGD", {0, 1, 0, 2, 0, 3})
+	png_chunk_bytes(&rgb_split, "IDAT", zbuf[:split])
+	png_chunk_bytes(&rgb_split, "IDAT", zbuf[split:])
+	png_chunk_bytes(&rgb_split, "IEND", {})
+
+	leak_sweep_load(t, "png rgb split idat", rgb_split[:], png_context_loader, {.return_metadata, .alpha_add_if_missing})
+	leak_sweep_load(t, "png rgb split idat", rgb_split[:], png_context_loader, {})
+
+	pal_raw := []u8{0, 0, 1, 0, 1, 0}
+	pal_chunks := []Png_Test_Chunk{
+		{"PLTE", {10, 20, 30, 40, 50, 60}},
+		{"tRNS", {0x80, 0xFF}},
+		{"bKGD", {0}},
+	}
+	pal_png := png_test_build_fixture(2, 2, 8, 3, 0, pal_raw, pal_chunks)
+	defer delete(pal_png)
+	leak_sweep_load(t, "png paletted", pal_png[:], png_context_loader, {.return_metadata})
+
+	rgb16_raw := [1 + 2 * 6]u8{0, 0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66}
+	rgb16_chunks := []Png_Test_Chunk{
+		{"tRNS", {0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC}},
+		{"bKGD", {0x01, 0x02, 0x03, 0x04, 0x05, 0x06}},
+	}
+	rgb16_png := png_test_build_fixture(2, 1, 16, 2, 0, rgb16_raw[:], rgb16_chunks)
+	defer delete(rgb16_png)
+	leak_sweep_load(t, "png rgb16", rgb16_png[:], png_context_loader, {.return_metadata})
+
+	adam7_raw := []u8{0, 10, 0, 20, 0, 30, 40}
+	adam7_png := png_test_build_fixture(2, 2, 8, 0, 1, adam7_raw, nil)
+	defer delete(adam7_png)
+	leak_sweep_load(t, "png adam7", adam7_png[:], png_context_loader, {.return_metadata})
+}
+
+@(private="file")
+deflate_zlib_for_test :: proc(dst: ^[dynamic]u8, src: []u8) -> image.Error {
+	png_bytes := png_test_build_fixture(4, 4, 8, 2, 0, src, nil)
+	defer delete(png_bytes)
+	offset := 8
+	for offset + 12 <= len(png_bytes) {
+		length := int(png_bytes[offset]) << 24 | int(png_bytes[offset + 1]) << 16 | int(png_bytes[offset + 2]) << 8 | int(png_bytes[offset + 3])
+		if string(png_bytes[offset + 4:offset + 8]) == "IDAT" {
+			append(dst, ..png_bytes[offset + 8:offset + 8 + length])
+			return nil
+		}
+		offset += 12 + length
+	}
+	return .IDAT_Missing
+}
+
+@(test)
 netpbm_pam_tupltype_temp_oom :: proc(t: ^testing.T) {
 	PAM :: "P7\nWIDTH 2\nHEIGHT 1\nDEPTH 2\nMAXVAL 255\nTUPLTYPE GRAYSCALE\nTUPLTYPE ALPHA\nENDHDR\n\x01\x02\x03\x04"
 
@@ -194,7 +265,7 @@ netpbm_pam_tupltype_temp_oom :: proc(t: ^testing.T) {
 		{
 			context.allocator      = mem.tracking_allocator(&track)
 			context.temp_allocator = leak_failing_allocator(&fa)
-			img, err = pbm.load_from_bytes(transmute([]u8)string(PAM))
+			img, err = pbm.load_from_bytes(transmute([]u8)string(PAM), {.return_metadata})
 			if err == nil {
 				if info, info_ok := img.metadata.(^image.Netpbm_Info); info_ok {
 					tupltype_ok = info.header.tupltype == "GRAYSCALE ALPHA"
@@ -215,6 +286,71 @@ netpbm_pam_tupltype_temp_oom :: proc(t: ^testing.T) {
 		testing.expectf(t, len(temp_track.allocation_map) == 0, "temp allocation %v failing: %v temp allocations leaked", k, len(temp_track.allocation_map))
 		testing.expectf(t, len(temp_track.bad_free_array) == 0, "temp allocation %v failing: %v temp bad frees", k, len(temp_track.bad_free_array))
 	}
+}
+
+@(test)
+codecs_load_oom :: proc(t: ^testing.T) {
+	rgb_src := png_save_test_image(5, 3, 3, 8)
+	defer delete(rgb_src.pixels)
+	rgba_src := png_save_test_image(5, 3, 4, 8)
+	defer delete(rgba_src.pixels)
+
+	bmp_rgb: [dynamic]u8
+	defer delete(bmp_rgb)
+	if testing.expect_value(t, bmp.save_to_buffer(&bmp_rgb, &rgb_src), nil) {
+		leak_sweep_load(t, "bmp rgb", bmp_rgb[:], bmp_context_loader, {.return_metadata, .alpha_add_if_missing})
+		leak_sweep_load(t, "bmp rgb", bmp_rgb[:], bmp_context_loader, {})
+	}
+
+	bmp_rgba: [dynamic]u8
+	defer delete(bmp_rgba)
+	if testing.expect_value(t, bmp.save_to_buffer(&bmp_rgba, &rgba_src), nil) {
+		leak_sweep_load(t, "bmp rgba", bmp_rgba[:], bmp_context_loader, {.return_metadata, .alpha_premultiply})
+		leak_sweep_load(t, "bmp rgba", bmp_rgba[:], bmp_context_loader, {.alpha_drop_if_present})
+	}
+
+	bmp_rle := make_test_bmp_rle8()
+	defer delete(bmp_rle)
+	leak_sweep_load(t, "bmp rle8", bmp_rle[:], bmp_context_loader, {.return_metadata})
+	leak_sweep_load(t, "bmp rle8 indexed", bmp_rle[:], bmp_context_loader, {.do_not_expand_indexed, .alpha_add_if_missing})
+
+	bng_buf: [dynamic]u8
+	defer delete(bng_buf)
+	if testing.expect_value(t, bng.save_to_buffer(&bng_buf, &rgba_src), nil) {
+		leak_sweep_load(t, "bng rgba", bng_buf[:], bng_context_loader, {.return_metadata})
+		leak_sweep_load(t, "bng rgba drop", bng_buf[:], bng_context_loader, {.alpha_drop_if_present})
+	}
+
+	qoi_rgb: [dynamic]u8
+	defer delete(qoi_rgb)
+	if testing.expect_value(t, qoi.save_to_buffer(&qoi_rgb, &rgb_src), nil) {
+		leak_sweep_load(t, "qoi rgb", qoi_rgb[:], qoi_context_loader, {.return_metadata, .alpha_add_if_missing})
+	}
+
+	qoi_rgba: [dynamic]u8
+	defer delete(qoi_rgba)
+	if testing.expect_value(t, qoi.save_to_buffer(&qoi_rgba, &rgba_src), nil) {
+		leak_sweep_load(t, "qoi rgba", qoi_rgba[:], qoi_context_loader, {.return_metadata, .alpha_premultiply})
+		leak_sweep_load(t, "qoi rgba drop", qoi_rgba[:], qoi_context_loader, {.alpha_drop_if_present})
+	}
+
+	tga_rgba: [dynamic]u8
+	defer delete(tga_rgba)
+	if testing.expect_value(t, tga.save_to_buffer(&tga_rgba, &rgba_src), nil) {
+		leak_sweep_load(t, "tga rgba", tga_rgba[:], tga_context_loader, {.return_metadata, .alpha_premultiply})
+		leak_sweep_load(t, "tga rgba drop", tga_rgba[:], tga_context_loader, {.alpha_drop_if_present})
+	}
+
+	tga_pal := make_test_tga_colormapped(32, true)
+	defer delete(tga_pal)
+	leak_sweep_load(t, "tga pal32 rle", tga_pal[:], tga_context_loader, {.return_metadata})
+	leak_sweep_load(t, "tga pal32 indexed", tga_pal[:], tga_context_loader, {.return_metadata, .do_not_expand_indexed, .alpha_add_if_missing})
+
+	PGM :: "P5\n2 2\n255\n\x10\x20\x30\x40"
+	PAM :: "P7\nWIDTH 2\nHEIGHT 1\nDEPTH 2\nMAXVAL 255\nTUPLTYPE GRAYSCALE_ALPHA\nENDHDR\n\x80\x40\xc0\x80"
+	leak_sweep_load(t, "netpbm p5", transmute([]u8)string(PGM), pbm_context_loader, {.return_metadata, .alpha_add_if_missing})
+	leak_sweep_load(t, "netpbm p7", transmute([]u8)string(PAM), pbm_context_loader, {.return_metadata, .alpha_premultiply})
+	leak_sweep_load(t, "netpbm p7 drop", transmute([]u8)string(PAM), pbm_context_loader, {.do_not_expand_grayscale, .alpha_drop_if_present})
 }
 
 @(private="file")

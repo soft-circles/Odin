@@ -8,6 +8,8 @@ Proc_Tag :: enum {
 	No_Bounds_Check,
 	Optional_Ok,
 	Optional_Allocator_Error,
+	Type_Assert,
+	No_Type_Assert,
 }
 Proc_Tags :: distinct bit_set[Proc_Tag; u32]
 
@@ -398,40 +400,28 @@ Defer_Stmt :: struct {
 }
 
 For_Stmt :: struct {
-	using node: Stmt,
-	label:     ^Expr, // possibly nil
-	for_pos:   tokenizer.Pos,
-	init:      ^Stmt, // possibly nil
-	cond:      ^Expr, // possibly nil
-	post:      ^Stmt, // possibly nil
-	body:      ^Stmt,
+	using node:  Stmt,
+	label:       ^Expr,   // possibly nil
+	unroll_args: []^Expr, // set for `#unroll(...) for`, which then starts the node
+	for_pos:     tokenizer.Pos,
+	init:        ^Stmt,   // possibly nil
+	cond:        ^Expr,   // possibly nil
+	post:        ^Stmt,   // possibly nil
+	body:        ^Stmt,
 }
 
 Range_Stmt :: struct {
-	using node: Stmt,
-	label:     ^Expr, // possibly nil
-	init:      ^Stmt,
-	for_pos:   tokenizer.Pos,
-	vals:      []^Expr,
-	in_pos:    tokenizer.Pos,
-	expr:      ^Expr,
-	body:      ^Stmt,
-	reverse:   bool,
-}
-
-Inline_Range_Stmt :: Unroll_Range_Stmt
-
-Unroll_Range_Stmt :: struct {
-	using node: Stmt,
-	label:     ^Expr, // possibly nil
-	unroll_pos: tokenizer.Pos,
-	args:       []^Expr,
-	for_pos:    tokenizer.Pos,
-	val0:       ^Expr,
-	val1:       ^Expr, // possibly nil
-	in_pos:     tokenizer.Pos,
-	expr:       ^Expr,
-	body:       ^Stmt,
+	using node:  Stmt,
+	label:       ^Expr,   // possibly nil
+	unroll_args: []^Expr, // possibly nil, even with `unroll`
+	init:        ^Stmt,
+	for_pos:     tokenizer.Pos,
+	vals:        []^Expr,
+	in_pos:      tokenizer.Pos,
+	expr:        ^Expr,
+	body:        ^Stmt,
+	reverse:     bool,
+	unroll:      bool,    // `#unroll for`, which then starts the node
 }
 
 
@@ -1055,7 +1045,6 @@ Any_Node :: union {
 	^Defer_Stmt,
 	^For_Stmt,
 	^Range_Stmt,
-	^Inline_Range_Stmt,
 	^Case_Clause,
 	^Switch_Stmt,
 	^Type_Switch_Stmt,
@@ -1164,7 +1153,6 @@ Any_Stmt :: union {
 	^Defer_Stmt,
 	^For_Stmt,
 	^Range_Stmt,
-	^Inline_Range_Stmt,
 	^Case_Clause,
 	^Switch_Stmt,
 	^Type_Switch_Stmt,

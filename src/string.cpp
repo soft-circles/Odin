@@ -434,7 +434,7 @@ gb_internal isize string_index(String const &s, String const &substr) {
 		return -1;
 	}
 	u32 pow = 1;
-	u32 hash = hash_str_rabin_karp(s, &pow);
+	u32 hash = hash_str_rabin_karp(substr, &pow);
 	u32 h = 0;
 	for (isize i = 0; i < n; i++) {
 		h = h*PRIME_RABIN_KARP + cast(u32)s.text[i];
@@ -636,6 +636,36 @@ gb_internal String normalize_path(gbAllocator a, String const &path, String cons
 	return s;
 }
 
+gb_internal isize utf16_decode(u16 const *s, isize n, Rune *r) {
+	static Rune const _surr1     = 0xd800;
+	static Rune const _surr2     = 0xdc00;
+	static Rune const _surr_self = 0x10000;
+	if (n < 1) {
+		*r = GB_RUNE_INVALID;
+		return 0;
+	}
+	u16 c = s[0];
+	if (c < 0xd800 || c > 0xdfff) {
+		*r = cast(Rune)c;
+		return 1;
+	}
+	if (c >= 0xdc00) {
+		*r = GB_RUNE_INVALID;
+		return 1;
+	}
+	if (n < 2) {
+		*r = GB_RUNE_INVALID;
+		return 1;
+	}
+	u16 c2 = s[1];
+	if (c2 < 0xdc00 || c2 > 0xdfff) {
+		*r = GB_RUNE_INVALID;
+		return 1;
+	}
+	*r = (((c-_surr1)<<10) | (c2 - _surr2)) + _surr_self;
+	return 2;
+}
+
 
 #if defined(GB_SYSTEM_WINDOWS)
 	gb_internal int convert_multibyte_to_widechar(char const *multibyte_input, int input_length, wchar_t *output, int output_size) {
@@ -654,37 +684,6 @@ gb_internal String normalize_path(gbAllocator a, String const &path, String cons
 		Rune r_ = r - _surr_self;
 		*r1 = _surr1 + ((r_ >> 10) & 0x3ff);
 		*r2 = _surr2 + (r_ & 0x3ff);
-	}
-
-	gb_internal isize utf16_decode(u16 const *s, isize n, Rune *r) {
-		static Rune const _surr1     = 0xd800;
-		static Rune const _surr2     = 0xdc00;
-		static Rune const _surr3     = 0xe000;
-		static Rune const _surr_self = 0x10000;
-		if (n < 1) {
-			*r = GB_RUNE_INVALID;
-			return 0;
-		}
-		u16 c = s[0];
-		if (c < 0xd800 || c > 0xdfff) {
-			*r = cast(Rune)c;
-			return 1;
-		}
-		if (c >= 0xdc00) {
-			*r = GB_RUNE_INVALID;
-			return 1;
-		}
-		if (n < 2) {
-			*r = GB_RUNE_INVALID;
-			return 1;
-		}
-		u16 c2 = s[1];
-		if (c2 < 0xdc00 || c2 > 0xdfff) {
-			*r = GB_RUNE_INVALID;
-			return 1;
-		}
-		*r = (((c-_surr1)<<10) | (c2 - _surr2)) + _surr_self;
-		return 2;
 	}
 
 	gb_internal int convert_multibyte_to_widechar(char const *multibyte_input, usize input_length, wchar_t *output, usize output_size) {
@@ -1114,7 +1113,8 @@ gb_internal bool unquote_char(String s, u8 quote, Rune *rune, bool *multiple_byt
 	case 'x':
 	case 'u':
 	case 'U': {
-		Rune r = 0;
+		// Unsigned: as a signed value, `\UFFFFFFFF` overflows to -1 and passes the range check below
+		u32 r = 0;
 		isize i, count = 0;
 		switch (c) {
 		case 'x': count = 2; break;
@@ -1130,17 +1130,17 @@ gb_internal bool unquote_char(String s, u8 quote, Rune *rune, bool *multiple_byt
 			if (d < 0) {
 				return false;
 			}
-			r = (r<<4) | d;
+			r = (r<<4) | cast(u32)d;
 		}
 		s = make_string(s.text+count, s.len-count);
 		if (c == 'x') {
-			*rune = r;
+			*rune = cast(Rune)r;
 			break;
 		}
-		if (r > GB_RUNE_MAX) {
+		if (r > cast(u32)GB_RUNE_MAX) {
 			return false;
 		}
-		*rune = r;
+		*rune = cast(Rune)r;
 		if (multiple_bytes) *multiple_bytes = true;
 	} break;
 	}

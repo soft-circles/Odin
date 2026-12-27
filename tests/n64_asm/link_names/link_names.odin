@@ -13,6 +13,7 @@ foreign self {
 }
 
 @(export) importer_word: u32 = 9
+@(export) importer_choice: exporter.Choice = u32(5)
 @(export) importer_proc :: proc "c" () -> u32 { return 11 }
 
 @(export) read_shared :: proc "c" () -> u32 {

@@ -200,7 +200,7 @@ _client_handshake :: proc(
 			return Protocol_Error.Decode_Error
 		}
 
-		got_sni: bool
+		got_sni, got_supported_groups: bool
 		for l = buffer_unread_len(&msg_buf); l >= 4; l = buffer_unread_len(&msg_buf) {
 			// None of the buffer_read calls here can fail because we
 			// at least have the extension type/length, and explicitly
@@ -264,6 +264,33 @@ _client_handshake :: proc(
 					buffer_send_alert(&record_buf, socket, .Illegal_Parameter)
 					return Protocol_Error.Illegal_Parameter
 				}
+			case .Supported_Groups:
+				// RFC 9846 4.7.3.
+				//
+				//   As of TLS 1.3, servers are permitted to send the
+				//   "supported_groups" extension to the client. Clients
+				//   MUST NOT act upon any information found in
+				//   "supported_groups" prior to successful completion
+				//   of the handshake but MAY use the information learned
+				//   from a successfully completed handshake to change
+				//   what groups they use in their "key_share" extension
+				//   in subsequent connections.
+				if got_supported_groups {
+					buffer_send_alert(&record_buf, socket, .Illegal_Parameter)
+					return Protocol_Error.Illegal_Parameter
+				}
+				if len(extension_data) <= 4 || len(extension_data) % 2 != 0 {
+					// We reject `4` as a length because by definition,
+					// there must be at least one entry.
+					buffer_send_alert(&record_buf, socket, .Decode_Error)
+					return Protocol_Error.Decode_Error
+                }
+				groups_len := int(endian.unchecked_get_u16be(extension_data))
+				if groups_len != len(extension_data) - 2 {
+					buffer_send_alert(&record_buf, socket, .Decode_Error)
+					return Protocol_Error.Decode_Error
+				}
+				got_supported_groups = true
 			case:
 				buffer_send_alert(&record_buf, socket, .Illegal_Parameter)
 				return Protocol_Error.Illegal_Parameter
@@ -406,7 +433,7 @@ _client_handshake :: proc(
 			buffer_send_alert(&record_buf, socket, .Decrypt_Error)
 			return Protocol_Error.Decode_Error
 		}
-		hash_algo := SIGNATURE_SCHEME_HASH[sig_algo]
+		hash_algo := signature_scheme_hash(sig_algo)
 		if sig_algo == nil || (hash_algo == .Invalid && sig_algo != .Ed25519) {
 			buffer_send_alert(&record_buf, socket, .Decrypt_Error)
 			return Protocol_Error.Decrypt_Error
@@ -423,7 +450,7 @@ _client_handshake :: proc(
 		append(&sig_msg, ..SERVER_CERTIFICATE_VERIFY_PREFIX[:])
 		append(&sig_msg, ..transcript_hash)
 
-		pk_type := SIGNATURE_SCHEME_TO_X509_PUBLIC_KEY[sig_algo]
+		pk_type := signature_scheme_to_x509_public_key(sig_algo)
 		if pk_type != leaf_cert.public_key_algorithm {
 			buffer_send_alert(&record_buf, socket, .Decrypt_Error)
 			return Protocol_Error.Decrypt_Error
@@ -508,13 +535,17 @@ _client_handshake :: proc(
 	// Send ChangeCipherSpec
 	buffer_send_change_cipher_spec(socket) or_return
 
-	// If a Certificate_Request was received, send a Certificate.
+	// Application traffic secrets use the transcript through the server
+	// Finished. Only the client Finished includes our empty Certificate.
 	if got_certificate_request {
-		buffer_send_empty_certificate(&record_buf, socket, certificate_request_ctx[:]) or_return
+		client_hash: hash.Context = ---
+		defer hash.reset(&client_hash)
+		buffer_write_empty_certificate(&record_buf, certificate_request_ctx[:], &running_hash, &client_hash) or_return
+		buffer_send_record(&record_buf, socket) or_return
+		buffer_send_finished(&record_buf, socket, &client_hash) or_return
+	} else {
+		buffer_send_finished(&record_buf, socket, &running_hash) or_return
 	}
-
-	// Send Finished
-	buffer_send_finished(&record_buf, socket, &running_hash) or_return
 
 	// Switch to the AEAD keys derived from the master secret.
 	finished_connection_secrets(&socket._state.secrets, &handshake_keys, &running_hash)
@@ -1027,7 +1058,7 @@ extension_loop:
 		extension_data := buffer_read_opaque_bytes(buf, 2) or_return
 		extension_len := len(extension_data)
 
-		if CERTIFICATE_FORBIDDEN_EXTENSIONS[extension_type] {
+		if is_certificate_forbidden_extension(extension_type) {
 			buffer_send_alert(record_buf, socket, .Unsupported_Extension)
 			return nil, Protocol_Error.Unsupported_Extension
 		}

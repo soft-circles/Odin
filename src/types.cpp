@@ -137,6 +137,8 @@ enum StructSoaKind : u8 {
 	StructSoa_FixedCapacityDynamic = 4, // `#soa[dynamic; N]T`
 };
 
+struct PendingUsing;
+
 struct TypeStruct {
 	Slice<Entity *> fields;
 	String *        tags;    // count == fields.count
@@ -160,6 +162,8 @@ struct TypeStruct {
 	Futex           checking_thread; // 1 + the index of the thread in `check_struct_type` for it, else 0
 	BlockingMutex   soa_mutex;
 	BlockingMutex   offset_mutex; // for settings offsets
+	PendingUsing *  pending_using;
+	bool            pending_using_closed;
 
 	bool            is_polymorphic;
 	bool            are_offsets_set             : 1;
@@ -841,6 +845,21 @@ char const *OdinFutexOperation_strings[OdinFutexOperation_COUNT] = {
 };
 
 gb_global Type *t_futex_operation = nullptr;
+
+enum OdinUnrollTail : i32 {
+	OdinUnrollTail_Loop     = 0,
+	OdinUnrollTail_Unrolled = 1,
+	OdinUnrollTail_None     = 2,
+	OdinUnrollTail_COUNT,
+};
+
+char const *OdinUnrollTail_strings[OdinUnrollTail_COUNT] = {
+	"Loop",
+	"Unrolled",
+	"None",
+};
+
+gb_global Type *t_unroll_tail = nullptr;
 
 
 
@@ -3567,76 +3586,51 @@ gb_internal bool is_type_load_safe(Type *type) {
 	return false;
 }
 
-gb_internal String lookup_subtype_polymorphic_field(Type *dst, Type *src) {
-	Type *prev_src = src;
-	// Type *prev_dst = dst;
-	src = base_type(type_deref(src));
-	// dst = base_type(type_deref(dst));
-	bool src_is_ptr = src != prev_src;
-	// bool dst_is_ptr = dst != prev_dst;
+struct UsingPath {
+	Type *           type;
+	UsingPath const *prev;
+};
 
-	GB_ASSERT(is_type_struct(src) || is_type_union(src));
-	if (src->kind == Type_Struct) {
-		wait_for_struct_fields(src);
-	}
-	for_array(i, src->Struct.fields) {
-		Entity *f = src->Struct.fields[i];
-		if (f->kind == Entity_Variable && f->flags & EntityFlags_IsSubtype) {
-			if (are_types_identical(dst, f->type)) {
-				return f->token.string;
-			}
-			if (src_is_ptr && is_type_pointer(dst)) {
-				if (are_types_identical(type_deref(dst), f->type)) {
-					return f->token.string;
-				}
-			}
-			if ((f->flags & EntityFlag_Using) != 0 && is_type_struct(type_deref(f->type))) {
-				String name = lookup_subtype_polymorphic_field(dst, f->type);
-				if (name.len > 0) {
-					return name;
-				}
-			}
+gb_internal bool using_path_contains(UsingPath const *path, Type *type) {
+	for (; path != nullptr; path = path->prev) {
+		if (path->type == type) {
+			return true;
 		}
 	}
-	return str_lit("");
+	return false;
 }
 
-gb_internal bool lookup_subtype_polymorphic_selection(Type *dst, Type *src, Selection *sel) {
+gb_internal bool lookup_subtype_polymorphic_selection(Type *dst, Type *src, Selection *sel, bool src_is_ptr=false, UsingPath const *path=nullptr) {
 	Type *prev_src = src;
-	// Type *prev_dst = dst;
-	src = base_type(type_deref(src));
-	// dst = base_type(type_deref(dst));
-	bool src_is_ptr = src != prev_src;
-	// bool dst_is_ptr = dst != prev_dst;
-
-	GB_ASSERT(is_type_struct(src) || is_type_union(src));
-	if (src->kind == Type_Struct) {
-		wait_for_struct_fields(src);
+	src = type_deref(src);
+	src_is_ptr = src_is_ptr || src != prev_src;
+	src = base_type(src);
+	if (!is_type_struct(src) || using_path_contains(path, src)) {
+		return false;
 	}
+	wait_for_struct_fields(src);
+	UsingPath here = {src, path};
+
 	for_array(i, src->Struct.fields) {
 		Entity *f = src->Struct.fields[i];
-		if (f->kind == Entity_Variable && f->flags & EntityFlags_IsSubtype) {
-			if (are_types_identical(dst, f->type)) {
-				array_add(&sel->index, cast(i32)i);
-				sel->entity = f;
-				return true;
-			}
-			if (src_is_ptr && is_type_pointer(dst)) {
-				if (are_types_identical(type_deref(dst), f->type)) {
-					array_add(&sel->index, cast(i32)i);
-					sel->indirect = true;
-					sel->entity = f;
-					return true;
-				}
-			}
-			if ((f->flags & EntityFlags_IsSubtype) != 0 && is_type_struct(type_deref(f->type))) {
-				String name = lookup_subtype_polymorphic_field(dst, f->type);
-				if (name.len > 0) {
-					array_add(&sel->index, cast(i32)i);
-					return lookup_subtype_polymorphic_selection(dst, f->type, sel);
-				}
-			}
+		if (f->kind != Entity_Variable || (f->flags & EntityFlags_IsSubtype) == 0) {
+			continue;
 		}
+		isize prev_count = sel->index.count;
+		array_add(&sel->index, cast(i32)i);
+		if (are_types_identical(dst, f->type)) {
+			sel->entity = f;
+			return true;
+		}
+		if (src_is_ptr && is_type_pointer(dst) && are_types_identical(type_deref(dst), f->type)) {
+			sel->indirect = true;
+			sel->entity = f;
+			return true;
+		}
+		if (lookup_subtype_polymorphic_selection(dst, f->type, sel, src_is_ptr, &here)) {
+			return true;
+		}
+		sel->index.count = prev_count;
 	}
 	return false;
 }
@@ -4166,6 +4160,53 @@ enum ProcTypeOverloadKind {
 
 };
 
+gb_internal bool are_overload_param_types_identical(Type *x, Type *y, Array<Type *> *x_generics, Array<Type *> *y_generics) {
+	if (x == nullptr || y == nullptr) {
+		return x == y;
+	}
+	if (x->kind == Type_Generic || y->kind == Type_Generic) {
+		if (x->kind != y->kind) {
+			return false;
+		}
+		isize x_index = -1;
+		isize y_index = -1;
+		for_array(i, *x_generics) {
+			if ((*x_generics)[i] == x) { x_index = i; break; }
+		}
+		for_array(i, *y_generics) {
+			if ((*y_generics)[i] == y) { y_index = i; break; }
+		}
+		if (x_index != y_index) {
+			return false;
+		}
+		if (x_index >= 0) {
+			return true;
+		}
+		array_add(x_generics, x);
+		array_add(y_generics, y);
+		return are_overload_param_types_identical(x->Generic.specialized, y->Generic.specialized, x_generics, y_generics);
+	}
+	if (x->kind != y->kind) {
+		return are_types_identical(x, y);
+	}
+	switch (x->kind) {
+	case Type_Pointer:      return are_overload_param_types_identical(x->Pointer.elem,      y->Pointer.elem,      x_generics, y_generics);
+	case Type_MultiPointer: return are_overload_param_types_identical(x->MultiPointer.elem, y->MultiPointer.elem, x_generics, y_generics);
+	case Type_Slice:        return are_overload_param_types_identical(x->Slice.elem,        y->Slice.elem,        x_generics, y_generics);
+	case Type_DynamicArray: return are_overload_param_types_identical(x->DynamicArray.elem, y->DynamicArray.elem, x_generics, y_generics);
+	case Type_Array:
+		if (x->Array.generic_count != nullptr || y->Array.generic_count != nullptr) {
+			return are_types_identical(x, y);
+		}
+		return x->Array.count == y->Array.count &&
+		       are_overload_param_types_identical(x->Array.elem, y->Array.elem, x_generics, y_generics);
+	case Type_Map:
+		return are_overload_param_types_identical(x->Map.key,   y->Map.key,   x_generics, y_generics) &&
+		       are_overload_param_types_identical(x->Map.value, y->Map.value, x_generics, y_generics);
+	}
+	return are_types_identical(x, y);
+}
+
 gb_internal ProcTypeOverloadKind are_proc_types_overload_safe(Type *x, Type *y) {
 	if (x == nullptr && y == nullptr) return ProcOverload_NotProcedure;
 	if (x == nullptr && y != nullptr) return ProcOverload_NotProcedure;
@@ -4189,6 +4230,11 @@ gb_internal ProcTypeOverloadKind are_proc_types_overload_safe(Type *x, Type *y) 
 		return ProcOverload_ParamCount;
 	}
 
+	auto x_generics = array_make<Type *>(heap_allocator(), 0, 4);
+	auto y_generics = array_make<Type *>(heap_allocator(), 0, 4);
+	defer (array_free(&x_generics));
+	defer (array_free(&y_generics));
+
 	bool constant_differs = false;
 	for (isize i = 0; i < px.param_count; i++) {
 		Entity *ex = px.params->Tuple.variables[i];
@@ -4197,7 +4243,7 @@ gb_internal ProcTypeOverloadKind are_proc_types_overload_safe(Type *x, Type *y) 
 		if ((ex->kind == Entity_TypeName) != (ey->kind == Entity_TypeName)) {
 			return ProcOverload_ParamTypes;
 		}
-		if (!are_types_identical(ex->type, ey->type)) {
+		if (!are_overload_param_types_identical(ex->type, ey->type, &x_generics, &y_generics)) {
 			return ProcOverload_ParamTypes;
 		}
 		if ((ex->kind == Entity_Constant) != (ey->kind == Entity_Constant)) {
@@ -4225,7 +4271,7 @@ gb_internal ProcTypeOverloadKind are_proc_types_overload_safe(Type *x, Type *y) 
 	for (isize i = 0; i < px.result_count; i++) {
 		Entity *ex = px.results->Tuple.variables[i];
 		Entity *ey = py.results->Tuple.variables[i];
-		if (!are_types_identical(ex->type, ey->type)) {
+		if (!are_overload_param_types_identical(ex->type, ey->type, &x_generics, &y_generics)) {
 			return ProcOverload_ResultTypes;
 		}
 	}
@@ -4241,10 +4287,14 @@ gb_internal ProcTypeOverloadKind are_proc_types_overload_safe(Type *x, Type *y) 
 
 
 
-gb_internal Selection lookup_field_with_selection(Type *type_, InternedString field_name, bool is_type, Selection sel, bool allow_blank_ident=false);
+gb_internal Selection lookup_field_with_selection(Type *type_, InternedString field_name, bool is_type, Selection sel, bool allow_blank_ident=false, UsingPath const *path=nullptr);
 
 gb_internal Selection lookup_field(Type *type_, InternedString field_name, bool is_type, bool allow_blank_ident=false) {
 	return lookup_field_with_selection(type_, field_name, is_type, empty_selection, allow_blank_ident);
+}
+
+gb_internal bool is_field_behind_pointer(Type *type, Entity *field) {
+	return lookup_field(type, entity_interned_name(field), false).indirect;
 }
 
 gb_internal Selection lookup_field_value(Type *type, Ast *ident, bool is_type) {
@@ -4319,7 +4369,7 @@ gb_internal Selection lookup_field_from_index(Type *type, i64 index) {
 gb_internal Entity *scope_lookup_current(Scope *s, InternedString name, u32 hash=0);
 gb_internal bool has_type_got_objc_class_attribute(Type *t);
 
-gb_internal Selection lookup_field_with_selection(Type *type_, InternedString field_name, bool is_type, Selection sel, bool allow_blank_ident) {
+gb_internal Selection lookup_field_with_selection(Type *type_, InternedString field_name, bool is_type, Selection sel, bool allow_blank_ident, UsingPath const *path) {
 	GB_ASSERT(type_ != nullptr);
 
 	if (!allow_blank_ident && field_name.is_blank()) {
@@ -4456,6 +4506,10 @@ gb_internal Selection lookup_field_with_selection(Type *type_, InternedString fi
 			// NOTE(bill): A polymorphic struct has no fields, this only hits in the case of an error
 			return sel;
 		}
+		if (using_path_contains(path, type)) {
+			return sel;
+		}
+		UsingPath here = {type, path};
 		wait_for_record_signal(&type->Struct.fields_wait_signal, &type->Struct.checking_thread);
 		isize field_count = type->Struct.fields.count;
 		if (field_count != 0) for_array(i, type->Struct.fields) {
@@ -4475,7 +4529,7 @@ gb_internal Selection lookup_field_with_selection(Type *type_, InternedString fi
 				bool prev_indirect = sel.indirect;
 				selection_add_index(&sel, i); // HACK(bill): Leaky memory
 
-				sel = lookup_field_with_selection(f->type, field_name, is_type, sel, allow_blank_ident);
+				sel = lookup_field_with_selection(f->type, field_name, is_type, sel, allow_blank_ident, &here);
 
 				if (sel.entity != nullptr) {
 					if (is_type_pointer(f->type)) {
@@ -5715,7 +5769,7 @@ gb_internal i64 type_offset_of_from_selection(Type *type, Selection sel) {
 	return offset;
 }
 
-gb_internal isize check_is_assignable_to_using_subtype(Type *src, Type *dst, isize level = 0, bool src_is_ptr = false, bool allow_polymorphic=false) {
+gb_internal isize check_is_assignable_to_using_subtype(Type *src, Type *dst, isize level = 0, bool src_is_ptr = false, bool allow_polymorphic=false, UsingPath const *path=nullptr) {
 	Type *prev_src = src;
 	src = type_deref(src);
 	if (!src_is_ptr) {
@@ -5723,11 +5777,12 @@ gb_internal isize check_is_assignable_to_using_subtype(Type *src, Type *dst, isi
 	}
 	src = base_type(src);
 
-	if (!is_type_struct(src)) {
+	if (!is_type_struct(src) || using_path_contains(path, src)) {
 		return 0;
 	}
 	// a polymorphic record is published for reuse before its fields are checked
 	wait_for_struct_fields(src);
+	UsingPath here = {src, path};
 
 	bool dst_is_polymorphic = is_type_polymorphic(dst);
 
@@ -5754,7 +5809,7 @@ gb_internal isize check_is_assignable_to_using_subtype(Type *src, Type *dst, isi
 			}
 		}
 		if (f->flags & EntityFlags_IsSubtype) {
-			isize nested_level = check_is_assignable_to_using_subtype(f->type, dst, level+1, src_is_ptr, allow_polymorphic);
+			isize nested_level = check_is_assignable_to_using_subtype(f->type, dst, level+1, src_is_ptr, allow_polymorphic, &here);
 			if (nested_level > 0) {
 				return nested_level;
 			}

@@ -96,6 +96,13 @@ expect   :: proc(val, expected_val: $T) -> T ---
 likely   :: proc(val: $T) -> T where type_is_boolean(T) ---
 unlikely :: proc(val: $T) -> T where type_is_boolean(T) ---
 
+// For `#unroll(N, tail=...)`: how the elements left over from the groups of N are run
+Unroll_Tail :: enum {
+	Loop     = 0, // A loop of one copy (the default)
+	Unrolled = 1, // Up to N-1 copies, which leave the loop when nothing is left
+	None     = 2, // None may be left over. Leftovers panic like an index out of bounds, or are skipped without bounds checks.
+}
+
 // Linux and Darwin Only
 syscall :: proc(id: uintptr, args: ..uintptr) -> uintptr ---
 // FreeBSD, NetBSD, et cetera
@@ -407,8 +414,8 @@ simd_trunc   :: proc(a: #simd[N]any_float) -> #simd[N]any_float ---
 // rounding to the nearest integral value; if two values are equally near, rounds to the even one
 simd_nearest :: proc(a: #simd[N]any_float) -> #simd[N]any_float ---
 
-simd_approx_recip      :: proc(x: #simd[N]T) -> #simd[N]T where type_is_float(T)) ---
-simd_approx_recip_sqrt :: proc(x: #simd[N]T) -> #simd[N]T where type_is_float(T)) ---
+simd_approx_recip      :: proc(x: #simd[N]T) -> #simd[N]T where type_is_float(T) ---
+simd_approx_recip_sqrt :: proc(x: #simd[N]T) -> #simd[N]T where type_is_float(T) ---
 
 simd_to_bits        :: proc(v: #simd[N]T) -> #simd[N]Integer where size_of(T) == size_of(Integer), type_is_unsigned(Integer) ---
 simd_to_bits_signed :: proc(v: #simd[N]T) -> #simd[N]Integer where size_of(T) == size_of(Integer), !type_is_unsigned(Integer) ---

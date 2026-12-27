@@ -6,6 +6,7 @@ import "core:sys/posix"
 main :: proc() {
 	fmt.println("dirent", size_of(posix.dirent), align_of(posix.dirent))
 	fmt.println("flock", size_of(posix.flock), align_of(posix.flock))
+	fmt.println("FTW", size_of(posix.FTW), align_of(posix.FTW))
 	fmt.println("glob_t", size_of(posix.glob_t), align_of(posix.glob_t))
 	fmt.println("group", size_of(posix.group), align_of(posix.group))
 	fmt.println("lconv", size_of(posix.lconv), align_of(posix.lconv))
@@ -13,6 +14,7 @@ main :: proc() {
 	fmt.println("pthread_t", size_of(posix.pthread_t), align_of(posix.pthread_t))
 	fmt.println("pthread_attr_t", size_of(posix.pthread_attr_t), align_of(posix.pthread_attr_t))
 	fmt.println("pthread_key_t", size_of(posix.pthread_key_t), align_of(posix.pthread_key_t))
+	fmt.println("pthread_mutex_t", size_of(posix.pthread_mutex_t), align_of(posix.pthread_mutex_t))
 
 	// NOTE: On Linux, differences between libc may mean the Odin side is larger than the other side,
 	// this is fine in practice.

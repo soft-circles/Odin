@@ -37,6 +37,39 @@ test_clone :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_open_file_can_be_renamed_and_removed :: proc(t: ^testing.T) {
+	when ODIN_OS == .UEFI {
+		return
+	}
+	dir, dir_err := os.make_directory_temp("", "odin-open-file-*", context.temp_allocator)
+	if dir_err != nil {
+		testing.fail_now(t, "could not create temporary directory")
+	}
+	defer os.remove_all(dir)
+
+	named, n_err := os.join_path({dir, "named.txt"}, context.temp_allocator)
+	testing.expect_value(t, n_err, nil)
+	renamed, r_err := os.join_path({dir, "renamed.txt"}, context.temp_allocator)
+	testing.expect_value(t, r_err, nil)
+	testing.expect_value(t, os.write_entire_file(named, "still readable"), nil)
+
+	f, err := os.open(named)
+	if err != nil {
+		testing.fail_now(t, "could not open the file")
+	}
+	defer os.close(f)
+
+	testing.expect_value(t, os.rename(named, renamed), nil)
+	testing.expect_value(t, os.remove(renamed), nil)
+	testing.expect(t, !os.exists(renamed))
+
+	buf: [32]byte
+	n, read_err := os.read(f, buf[:])
+	testing.expect_value(t, read_err, nil)
+	testing.expect_value(t, string(buf[:n]), "still readable")
+}
+
+@(test)
 test_temp_names_ignore_context_random_generator :: proc(t: ^testing.T) {
 	rand.reset(u64(7547))
 	first, first_err := os.make_directory_temp("", "odin-temp-name-*", context.temp_allocator)
@@ -70,6 +103,27 @@ make_read_at_file :: proc(t: ^testing.T, data: []byte) -> (f: ^os.File, name: st
 	testing.expect_value(t, n, len(data))
 	testing.expect_value(t, write_err, nil)
 	return
+}
+
+@(test)
+test_open_truncate :: proc(t: ^testing.T) {
+	modes := []os.File_Flags{{.Write, .Trunc}, {.Read, .Write, .Trunc}}
+	for flags in modes {
+		f, name := make_read_at_file(t, {1, 2, 3, 4})
+		defer os.remove(name)
+		testing.expect_value(t, os.close(f), nil)
+
+		truncated, err := os.open(name, flags)
+		testing.expect_value(t, err, nil)
+		if err != nil {
+			continue
+		}
+		defer os.close(truncated)
+
+		size, size_err := os.file_size(truncated)
+		testing.expect_value(t, size_err, nil)
+		testing.expect_value(t, size, 0)
+	}
 }
 
 @(test)

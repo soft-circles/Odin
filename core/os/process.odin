@@ -90,11 +90,13 @@ delete_args :: proc "contextless" () {
 }
 
 /*
-Tells the OS to exit the current process directly.
+Exits the current process with `code`, the same as a return from `main`.
 
-IMPORTANT: `@(fini)` blocks won't be executed.
+The `@(fini)` procedures run first (at most once). Deferred statements still on the stack do not.
+To run the deferred statements of `main` first, defer the exit at its top:
 
-If you want `@(fini)` cleanup to happen, call `runtime._cleanup_runtime` first.
+	code := 0
+	defer os.exit(code)
 */
 exit :: proc "contextless" (code: int) -> ! {
 	runtime.exit(code)
@@ -383,9 +385,17 @@ Process_Desc :: struct {
 	// The working directory of the process. If the string has length 0, the
 	// working directory is assumed to be the current working directory of the
 	// current process.
+	//
+	// It only sets where the new process starts: it is not used to find the
+	// executable.
 	working_dir: string,
 	// The command to run. Each element of the slice is a separate argument to
 	// the process. The first element of the slice would be the executable.
+	//
+	// A relative path to the executable, such as `./exe` or `bin/exe`, is
+	// resolved against the current working directory of the current process,
+	// not against `working_dir`. A plain name, such as `exe`, is looked up in
+	// `PATH` and in the current working directory of the current process.
 	command: []string,
 	// A slice of strings, each having the format `KEY=VALUE` representing the
 	// full environment that the child process will receive.
