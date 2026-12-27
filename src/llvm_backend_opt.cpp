@@ -880,14 +880,7 @@ gb_internal void lb_lower_large_constant_store(lbFastIselLowering *s, LLVMValueR
 		return;
 	}
 
-	LLVMValueRef global = LLVMAddGlobal(m->mod, type, "");
-	LLVMSetInitializer(global, value);
-	LLVMSetGlobalConstant(global, true);
-	LLVMSetAlignment(global, alignment);
-
-	LLVMSetLinkage(global, LLVMPrivateLinkage);
-	LLVMSetUnnamedAddress(global, LLVMGlobalUnnamedAddr);
-
+	LLVMValueRef global = lb_add_private_constant(m, value, alignment);
 	LLVMBuildMemCpy(s->builder, ptr, alignment, global, alignment, size);
 
 	LLVMInstructionEraseFromParent(store);
@@ -936,7 +929,7 @@ gb_internal void lb_redirect_unselectable_call(lbFastIselLowering *s, LLVMValueR
 	wrapper = LLVMAddFunction(m->mod, wrapper_name, fn_type);
 	LLVMSetLinkage(wrapper, LLVMInternalLinkage);
 	LLVMSetFunctionCallConv(wrapper, cc);
-	lb_add_tune_cpu_to_proc(m, wrapper);
+	lb_add_target_attributes_to_proc(m, wrapper);
 	lb_add_attribute_to_proc(m, wrapper, "nounwind");
 
 	LLVMValueRef params[3] = {};

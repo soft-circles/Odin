@@ -64,6 +64,8 @@ enum u8 {
 	Preserve_All  = 13,
 
 	Vector_Call   = 14,
+
+	COM           = 15,
 }
 */
 Calling_Convention :: type_of(ODIN_DEFAULT_CALLING_CONVENTION)
@@ -653,6 +655,7 @@ Raw_Quaternion256_Vector_Scalar :: struct {vector: [3]f64, scalar: f64}
 		JS,
 		Orca,
 		N64,
+		UEFI,
 		Freestanding,
 	}
 */
@@ -723,6 +726,7 @@ ALL_ODIN_OS_TYPES :: Odin_OS_Types{
 	.JS,
 	.Orca,
 	.N64,
+	.UEFI,
 	.Freestanding,
 }
 
@@ -731,8 +735,9 @@ ALL_ODIN_OS_TYPES :: Odin_OS_Types{
 	Odin_Platform_Subtarget_Type :: enum int {
 		Default,
 		iPhone,
-		iPhoneSimulator
+		iPhoneSimulator,
 		Android,
+		Playdate,
 	}
 */
 Odin_Platform_Subtarget_Type :: type_of(ODIN_PLATFORM_SUBTARGET)

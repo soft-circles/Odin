@@ -37,6 +37,7 @@ set ODIN_FULL=%CD%\..\..\..\odin.exe
 
 @rem "odin check" tests:
 %ODIN% check "..\test_issue_1909" %COMMON% 2>&1 | find /c "of a built-in procedure cannot be determined" | findstr /x "3" || exit /b
+%ODIN% check "..\test_issue_2602" %COMMON% 2>&1 | find /c "Error:" | findstr /x "2" || exit /b
 %ODIN% check "..\test_issue_3443" %COMMON% 2>&1 | find /c "Error:" | findstr /x "6" || exit /b
 %ODIN% check "..\test_issue_3973" %COMMON% 2>&1 | find /c "Error:" | findstr /x "28" || exit /b
 %ODIN% check "..\test_issue_5105_5569" %COMMON% 2>&1 | find /c "Error:" | findstr /x "4" || exit /b
@@ -44,12 +45,23 @@ set ODIN_FULL=%CD%\..\..\..\odin.exe
 %ODIN% check "..\test_issue_6484" -no-entry-point %COMMON% || exit /b
 %ODIN% check "..\test_issue_6874" %COMMON% 2>&1 | find /c "Error:" | findstr /x "1" || exit /b
 %ODIN% check "..\test_issue_6979" -no-entry-point %COMMON% || exit /b
+%ODIN% check "..\test_issue_7662" %COMMON% || exit /b
 %ODIN% check "..\test_issue_7012" -no-entry-point %COMMON% || exit /b
 %ODIN% check "..\test_issue_soa_no_rtti" -target:freestanding_amd64_sysv -no-rtti -no-entry-point %COMMON% || exit /b
 %ODIN% check "..\test_issue_soa_field_unroll" %COMMON% 2>&1 | find /c "Error:" | findstr /x "1" || exit /b
+%ODIN% check "..\test_unroll_by_ref_errors" %COMMON% 2>&1 | find /c "cannot be made addressable" | findstr /x "7" || exit /b
+%ODIN% check "..\test_unroll_missing_return" %COMMON% 2>&1 | find /c "Missing return statement" | findstr /x "3" || exit /b
+%ODIN% check "..\test_unroll_tail_errors" %COMMON% 2>&1 | find /c "Error:" | findstr /x "12" || exit /b
+%ODIN% check "..\test_unroll_for_stmt_errors" %COMMON% 2>&1 | find /c "Error:" | findstr /x "4" || exit /b
+%ODIN% check "..\test_unroll_lane_errors" %COMMON% 2>&1 | find /c "Error:" | findstr /x "5" || exit /b
+%ODIN% check "..\test_unroll_soa_errors" %COMMON% 2>&1 | find /c "Error:" | findstr /x "5" || exit /b
+%ODIN% check "..\test_unroll_string_errors" %COMMON% 2>&1 | find /c "Error:" | findstr /x "4" || exit /b
+%ODIN% check "..\test_unroll_enum_no_rtti" -target:freestanding_amd64_sysv -no-rtti -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "1" || exit /b
 %ODIN% check "..\test_issue_soa_of_soa" %COMMON% 2>&1 | find /c "Error:" | findstr /x "8" || exit /b
 %ODIN% check "..\test_issue_soa_column_not_addressable" %COMMON% 2>&1 | find /c "value is not addressable" | findstr /x "3" || exit /b
 %ODIN% check "..\test_issue_soa_column_escape" %COMMON% 2>&1 | find /c "It is unsafe to return" | findstr /x "1" || exit /b
+%ODIN% check "..\test_signature_scope" %COMMON% 2>&1 | find /c "Error:" | findstr /x "14" || exit /b
+%ODIN% check "..\test_signature_scope" %COMMON% 2>&1 | find /c "It shadows the type" | findstr /x "2" || exit /b
 %ODIN% check "..\test_issue_soa_slice_escape" %COMMON% 2>&1 | find /c "It is unsafe to return" | findstr /x "9" || exit /b
 %ODIN% check "..\test_issue_soa_dynamic_literal" %COMMON% 2>&1 | find /c "cannot be a compound literal" | findstr /x "4" || exit /b
 %ODIN% check "..\test_issue_soa_dynamic_literal" %COMMON% 2>&1 | find /c "Suggestion: Write a fixed set of elements" | findstr /x "4" || exit /b
@@ -63,11 +75,15 @@ set ODIN_FULL=%CD%\..\..\..\odin.exe
 %ODIN% check "..\test_issue_soa_split_address" %COMMON% 2>&1 | find /c "Error:" | findstr /x "10" || exit /b
 %ODIN% check "..\test_issue_array_conversion_parens" %COMMON% 2>&1 | find /c "needs parentheses" | findstr /x "3" || exit /b
 %ODIN% check "..\test_issue_array_conversion_parens" %COMMON% 2>&1 | find /c "Error:" | findstr /x "3" || exit /b
+%ODIN% check "..\test_issue_8557" %COMMON% 2>&1 | find /c "Cannot cast" | findstr /x "3" || exit /b
+%ODIN% check "..\test_issue_8557" %COMMON% 2>&1 | find /c "Error:" | findstr /x "3" || exit /b
 %ODIN% check "..\test_issue_7199" %COMMON% 2>&1 | find /c "..19988 chars.." | findstr /x "1" || exit /b
 %ODIN% check "..\test_issue_7260" -no-entry-point %COMMON% || exit /b
 %ODIN% check "..\test_issue_7304" %COMMON% 2>&1 | find /c "9223372036854775808 is not representable by int" | findstr /x "1" || exit /b
 %ODIN% check "..\test_issue_7336" -no-entry-point %COMMON% || exit /b
 %ODIN% check "..\test_issue_7421_tagged_duplicate" %COMMON% 2>&1 | find /c "Error: Duplicate case" | findstr /x "1" || exit /b
+%ODIN% check "..\test_issue_7514" -vet-cast -no-entry-point %COMMON% 2>&1 | find /c "preferred since both are integers" | findstr /x "2" || exit /b
+%ODIN% check "..\test_issue_7514" -vet-cast -no-entry-point %COMMON% 2>&1 | find /c "identical type" | findstr /x "0" || exit /b
 %ODIN% check "..\test_issue_7429" %COMMON% || exit /b
 %ODIN% check "..\test_issue_7708_mismatch" %COMMON% 2>&1 | find /c "Error:" | findstr /x "2" || exit /b
 %ODIN% check "..\test_issue_7938" -no-entry-point %COMMON% 2>&1 | find /c "Error: Missing return statement" | findstr /x "3" || exit /b
@@ -77,11 +93,18 @@ set ODIN_FULL=%CD%\..\..\..\odin.exe
 %ODIN% check "..\test_issue_global_when_cycle_ambiguous" -no-entry-point %COMMON% 2>&1 | find /c "Ambiguous global" | findstr /x "1" || exit /b
 %ODIN% check "..\test_issue_global_when_shadowing" -no-entry-point %COMMON% 2>&1 | find /c "within a global" | findstr /x "2" || exit /b
 %ODIN% check "..\test_issue_nesting_limit" %COMMON% 2>&1 | find /c "nested too deeply" | findstr /x "1" || exit /b
-%ODIN% check "..\test_issue_ellipsis_type_call" -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "10" || exit /b
+%ODIN% check "..\test_issue_ellipsis_type_call" -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "6" || exit /b
 %ODIN% check "..\test_issue_foreign_redeclaration" -no-entry-point %COMMON% || exit /b
 %ODIN% check "..\test_issue_foreign_import_attributes" -no-entry-point %COMMON% || exit /b
 %ODIN% check "..\test_issue_foreign_redeclaration_mismatch" -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "1" || exit /b
 %ODIN% check "..\test_issue_integer_literal_exponent" -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "1" || exit /b
+%ODIN% check "..\test_issue_imaginary_literal" -no-entry-point %COMMON% 2>&1 | find /c "Invalid imaginary literal" | findstr /x "7" || exit /b
+%ODIN% check "..\test_issue_imaginary_literal" -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "7" || exit /b
+%ODIN% check "..\test_issue_escape_out_of_range" -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "4" || exit /b
+%ODIN% check "..\test_issue_missing_operand_type" -no-entry-point %COMMON% 2>&1 | find /c "Expected an operand" | findstr /x "32" || exit /b
+%ODIN% check "..\test_issue_missing_operand_type" -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "34" || exit /b
+%ODIN% check "..\test_issue_or_branch_postfix" -no-entry-point %COMMON% 2>&1 | find /c "Syntax Error: 'or_" | findstr /x "5" || exit /b
+%ODIN% check "..\test_issue_or_branch_postfix" -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "5" || exit /b
 %ODIN% check "..\test_issue_inferred_default_overflow" -no-entry-point %COMMON% 2>&1 | find /c "Error: Cannot convert numeric value" | findstr /x "6" || exit /b
 %ODIN% check "..\test_issue_fixed_point_scale" %COMMON% 2>&1 | find /c "Error:" | findstr /x "4" || exit /b
 %ODIN% check "..\test_issue_poly_proc_value" %COMMON% 2>&1 | find /c "Error:" | findstr /x "4" || exit /b
@@ -127,6 +150,9 @@ findstr /c:"DW_CC_nocall" dwarf_nocall_windows\*.ll >nul && exit /b 1
 %ODIN% check "..\test_issue_8455" %COMMON% 2>&1 | find /c "Error:" | findstr /x "3" || exit /b
 %ODIN% check "..\test_issue_8455" %COMMON% 2>&1 | find /c "it is a directory" | findstr /x "3" || exit /b
 %ODIN% check "..\test_issue_8513_errors" %COMMON% 2>&1 | find /c "Error:" | findstr /x "3" || exit /b
+%ODIN% check "..\test_issue_8819" %COMMON% || exit /b
+%ODIN% check "..\test_issue_8819_errors" %COMMON% 2>&1 | find /c "Error: Unreachable defer statement" | findstr /x "2" || exit /b
+%ODIN% check "..\test_issue_8819_errors" %COMMON% 2>&1 | find /c "Error: Unreachable deferred procedure call" | findstr /x "1" || exit /b
 %ODIN% check "..\test_issue_7947" %COMMON% 2>&1 | find /c "Error: Unspecialized polymorphic procedure literal" | findstr /x "1" || exit /b
 %ODIN% check "..\test_issue_7502_cycle" -no-entry-point %COMMON% 2>&1 | find /c "Error:" | findstr /x "3" || exit /b
 %ODIN% check "..\test_issue_8097" -no-entry-point %COMMON% 2>&1 | find /c "Error: Invalid use of a polymorphic type" | findstr /x "4" || exit /b
@@ -138,6 +164,7 @@ findstr /c:"DW_CC_nocall" dwarf_nocall_windows\*.ll >nul && exit /b 1
 %ODIN% check "..\test_issue_objc_import_missing_selector" -no-entry-point -target:darwin_arm64 %COMMON% 2>&1 | find /c "is required for imported Objective-C methods" | findstr /x "1" || exit /b
 %ODIN% check "..\test_issue_objc_deferred_import" -no-entry-point -target:darwin_arm64 %COMMON% 2>&1 | find /c "cannot be used as a deferred_out procedure" | findstr /x "1" || exit /b
 %ODIN% check "..\test_issue_7980" -target:darwin_arm64 %COMMON% 2>&1 | find /c "Error:" | findstr /x "2" || exit /b
+%ODIN% check "..\test_issue_2135_errors" -target:darwin_arm64 %COMMON% 2>&1 | find /c "Error: 'objc_send' expected a" | findstr /x "3" || exit /b
 
 @rem #########################################################################################################
 
@@ -145,6 +172,7 @@ findstr /c:"DW_CC_nocall" dwarf_nocall_windows\*.ll >nul && exit /b 1
 
 %ODIN% build "..\test_issue_2113" %COMMON% -debug || exit /b
 %ODIN% build "..\test_issue_objc_class_method_calls" -target:darwin_arm64 -build-mode:obj %COMMON% || exit /b
+%ODIN% build "..\test_issue_2135" -target:darwin_arm64 -build-mode:obj %COMMON% || exit /b
 %ODIN% build "..\test_issue_2395" %COMMON% 2>&1 | find /c "Error:" | findstr /x "2" || exit /b
 %ODIN% build "..\test_issue_5043" %COMMON% || exit /b
 %ODIN% build "..\test_issue_5097" %COMMON% || exit /b
@@ -170,6 +198,29 @@ findstr /c:"DW_CC_nocall" dwarf_nocall_windows\*.ll >nul && exit /b 1
 %ODIN% run "..\test_issue_8729" %COMMON% || exit /b
 %ODIN% run "..\test_issue_8729_in_only" %COMMON% || exit /b
 %ODIN% run "..\test_issue_8729_in_only" %COMMON% -dynamic-map-calls || exit /b
+%ODIN% run "..\test_issue_8741" %COMMON% || exit /b
+%ODIN% run "..\test_issue_1202" %COMMON% || exit /b
+%ODIN% check "..\test_issue_1202_errors" %COMMON% 2>&1 | find /c "Error: The default value of a result cannot be the address of a compound literal" | findstr /x "2" || exit /b
+%ODIN% run "..\test_issue_2527" %COMMON% || exit /b
+%ODIN% check "..\test_issue_2527_errors" %COMMON% 2>&1 | find /c "Error:" | findstr /x "1" || exit /b
+%ODIN% check "..\test_issue_2595_errors" %COMMON% 2>&1 | find /c "Error:" | findstr /x "2" || exit /b
+%ODIN% check "..\test_issue_2595_errors" %COMMON% 2>&1 | find /c "Error: A type parameter may not have a default value" | findstr /x "2" || exit /b
+%ODIN% run "..\test_issue_2678" %COMMON% || exit /b
+%ODIN% run "..\test_issue_2959" %COMMON% || exit /b
+%ODIN% run "..\test_issue_2975" %COMMON% || exit /b
+%ODIN% check "..\test_issue_2959_errors" %COMMON% 2>&1 | find /c "Error:" | findstr /x "1" || exit /b
+%ODIN% check "..\test_issue_2959_errors" %COMMON% 2>&1 | find /c "Error: '..va' is in the position of parameter 'y', but '..' must expand into the variadic parameter 'items'" | findstr /x "1" || exit /b
+%ODIN% check "..\test_issue_2042_errors" %COMMON% 2>&1 | find /c "Error: Overloaded procedure 'dup_1' has the same type" | findstr /x "1" || exit /b
+%ODIN% check "..\test_issue_2042_errors" %COMMON% 2>&1 | find /c "Error: Ambiguous procedure group call 'two'" | findstr /x "1" || exit /b
+%ODIN% check "..\test_issue_2123_errors" %COMMON% 2>&1 | find /c "Error: Cannot cast" | findstr /x "5" || exit /b
+%ODIN% check "..\test_issue_2123_errors" %COMMON% 2>&1 | find /c "Suggestion: a bit_set and its backing integer type" | findstr /x "4" || exit /b
+%ODIN% check "..\test_issue_2221_errors" %COMMON% 2>&1 | find /c "cannot be applied to a '#load' without an explicit type" | findstr /x "3" || exit /b
+%ODIN% check "..\test_issue_2221_errors" %COMMON% 2>&1 | find /c "Suggestion: '#load(" | findstr /x "3" || exit /b
+%ODIN% check "..\test_issue_1942_errors" %COMMON% 2>&1 | find /c "Error: Constant declarations are not allowed within a defer statement" | findstr /x "5" || exit /b
+%ODIN% check "..\test_issue_1942_errors" %COMMON% 2>&1 | find /c "Error: Constant declarations are not allowed in the initializer of the" | findstr /x "3" || exit /b
+set "ODIN_LLD_PATH=C:\nonexistent\lld-link.exe"
+%ODIN% build "..\test_issue_8156" -linker:lld %COMMON% 2>&1 | find /c "ODIN_LLD_PATH is set to C:\nonexistent\lld-link.exe" | findstr /x "1" || exit /b
+set "ODIN_LLD_PATH="
 
 @rem #########################################################################################################
 
@@ -240,6 +291,8 @@ set DEFINE_ERRORS=-define:DEFINE_NOT_A_NUMBER=abc -define:DEFINE_OUT_OF_RANGE=25
 fc /b pr_7848.cbor pr_7848_again.cbor > nul || exit /b
 %ODIN% test "..\test_pr_7848" %COMMON% || exit /b
 
+%ODIN% test "..\test_issue_7774" %COMMON% 2>&1 | find /c "atexit handler ran" | findstr /x "1" || exit /b
+
 @rem It seems at this point 7010 is not for Windows.
 @rem @if "%ODIN_TESTS_NO_CLANG%" == "" (
 @rem 	clang -c "..\test_issue_7010\test_issue_7010.c" -o test_issue_7010_c.o || exit /b
@@ -249,11 +302,16 @@ fc /b pr_7848.cbor pr_7848_again.cbor > nul || exit /b
 @rem )
 
 %ODIN% test "..\test_issue_7547" %COMMON% || exit /b
+%ODIN% test "..\test_issue_8152" %COMMON% || exit /b
+%ODIN% test "..\test_issue_8152" -o:speed %COMMON% || exit /b
 
 %ODIN% test "..\test_issue_split_globals" -define:ODIN_TEST_FANCY=false -vet -strict-style -ignore-unused-defineables || exit /b
 %ODIN% test "..\test_issue_split_globals" -define:ODIN_TEST_FANCY=false -vet -strict-style -ignore-unused-defineables -debug || exit /b
 
 %ODIN% test "..\test_issue_fast_isel_lowering" %COMMON% -o:none || exit /b
+
+%ODIN% test "..\test_issue_lto_target_cpu" %COMMON% -o:speed -lto:thin -linker:lld || exit /b
+%ODIN% test "..\test_issue_lto_unnamed_constants" %COMMON% -o:none -lto:thin -linker:lld || exit /b
 
 %ODIN% test "..\test_issue_equal_proc_dependencies" %COMMON% -build-mode:obj 2>&1 | find /i /c "missing procedure" | findstr /x "0" || exit /b
 
@@ -482,6 +540,8 @@ if exist deps_test rmdir /S /Q deps_test
 %SystemRoot%\System32\find.exe "deps_test/a\ b\#$$/data.txt" deps.d || exit /b
 %ODIN% build "deps_test\a b#$" %COMMON% -export-dependencies:json -export-dependencies-file:deps.json -out:deps.exe || exit /b
 %SystemRoot%\System32\find.exe "deps_test/a b#$/data.txt" deps.json || exit /b
+
+%ODIN% run ..\test_export_timings.odin -file %COMMON% -export-timings:json -export-timings-file:timings.json || exit /b
 
 set SB=..\test_paths_sandbox
 %ODIN% check %SB%\load -no-entry-point -sandbox-root:%SB%\load -collection:foo=%SB%\coll 2>&1 | find /c "is outside every -sandbox-root" | findstr /x "8" || exit /b

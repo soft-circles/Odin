@@ -141,6 +141,9 @@ gb_internal bool check_is_castable_to(CheckerContext *c, Operand *operand, Type 
 
 gb_internal bool is_exact_value_zero(ExactValue const &v);
 
+gb_internal Type *constant_aggregate_elem_type(Type *type, i64 *count, i64 *index_offset);
+gb_internal bool are_constant_values_equal(ExactValue x, ExactValue y, Type *type);
+
 gb_internal IntegerDivisionByZeroKind check_for_integer_division_by_zero(CheckerContext *c, Ast *node);
 
 enum LoadDirectiveResult {
@@ -163,6 +166,7 @@ gb_internal bool is_load_directive_call(Ast *call) {
 	return name == "load";
 }
 gb_internal LoadDirectiveResult check_load_directive(CheckerContext *c, Operand *operand, Ast *call, Type *type_hint, bool err_on_not_found);
+gb_internal bool is_valid_type_for_load(Type *type);
 
 gb_internal void check_did_you_mean_print(DidYouMeanAnswers *d, char const *prefix = "") {
 	int limit = build_context.did_you_mean_limit;
@@ -1793,6 +1797,10 @@ gb_internal void check_assignment(CheckerContext *c, Operand *operand, Type *typ
 	if (type == nullptr) {
 		return;
 	}
+	if (type == t_invalid) {
+		// NOTE(bill): the declaration of the destination has already been reported
+		return;
+	}
 
 	// a bit_field field's width is on its entity, not its type
 	if (c->bit_field_bit_size != 0 && operand->mode == Addressing_Constant && is_type_typed(operand->type)) {
@@ -2248,7 +2256,11 @@ gb_internal Entity *check_ident(CheckerContext *c, Operand *o, Ast *n, Type *nam
 	if (e->parent_proc_decl != nullptr &&
 	    e->parent_proc_decl != c->curr_proc_decl) {
 		if (e->kind == Entity_Variable) {
-			if ((e->flags & EntityFlag_Static) == 0) {
+			Entity *root = e;
+			while (root->using_parent != nullptr && root->using_parent->kind == Entity_Variable) {
+				root = root->using_parent;
+			}
+			if ((root->flags & EntityFlag_Static) == 0) {
 				error(n, "Nested procedures do not capture its parent's variables: %.*s", LIT(name));
 				return nullptr;
 			}
@@ -2698,8 +2710,16 @@ gb_internal bool check_representable_as_constant(CheckerContext *c, ExactValue i
 	}
 
 	type = core_type(type);
+	i64 count = 0;
+	i64 index_offset = 0;
+	Type *elem_type = nullptr;
+	if (in_value.kind != ExactValue_Compound) {
+		elem_type = constant_aggregate_elem_type(type, &count, &index_offset);
+	}
 	if (type == t_invalid) {
 		return false;
+	} else if (elem_type != nullptr) {
+		return check_representable_as_constant(c, in_value, elem_type, out_value);
 	} else if (is_type_boolean(type)) {
 		return in_value.kind == ExactValue_Bool;
 	} else if (is_type_string(type)) {
@@ -3241,6 +3261,11 @@ gb_internal void check_cast_error_suggestion(CheckerContext *c, Operand *o, Type
 		}
 	} else if (are_types_identical(src, t_string) && is_type_u8_slice(dst)) {
 		error_line("\tSuggestion: a string may be transmuted to %s\n", b);
+	} else if (is_type_bit_set(src) != is_type_bit_set(dst) && (is_type_integer(src) || is_type_integer(dst))) {
+		Type *set = is_type_bit_set(src) ? o->type : type;
+		gbString backing = type_to_string(bit_set_to_int(set));
+		defer (gb_string_free(backing));
+		error_line("\tSuggestion: a bit_set and its backing integer type '%s' convert with 'transmute'\n", backing);
 	} else if ((is_type_soa_struct(src) && src->Struct.soa_kind == StructSoa_Fixed && dst->kind == Type_Array) ||
 	           (is_type_soa_struct(dst) && dst->Struct.soa_kind == StructSoa_Fixed && src->kind == Type_Array)) {
 		i64   src_count = src->kind == Type_Array ? src->Array.count : src->Struct.soa_count;
@@ -3743,6 +3768,79 @@ gb_internal void add_comparison_procedures_for_fields(CheckerContext *c, Type *t
 	}
 }
 
+gb_internal void add_comparison_procedure_dependency(CheckerContext *c, TokenKind op, Type *x, Type *y) {
+	i64 size = 0;
+	if (!is_type_untyped(x)) size = gb_max(size, type_size_of(x));
+	if (!is_type_untyped(y)) size = gb_max(size, type_size_of(y));
+
+	if (is_type_cstring(x) && is_type_cstring(y)) {
+		switch (op) {
+		case Token_CmpEq: add_package_dependency(c, "runtime", "cstring_eq"); break;
+		case Token_NotEq: add_package_dependency(c, "runtime", "cstring_ne"); break;
+		case Token_Lt:    add_package_dependency(c, "runtime", "cstring_lt"); break;
+		case Token_Gt:    add_package_dependency(c, "runtime", "cstring_gt"); break;
+		case Token_LtEq:  add_package_dependency(c, "runtime", "cstring_le"); break;
+		case Token_GtEq:  add_package_dependency(c, "runtime", "cstring_ge"); break;
+		}
+	} else if (is_type_cstring16(x) && is_type_cstring16(y)) {
+		switch (op) {
+		case Token_CmpEq: add_package_dependency(c, "runtime", "cstring16_eq"); break;
+		case Token_NotEq: add_package_dependency(c, "runtime", "cstring16_ne"); break;
+		case Token_Lt:    add_package_dependency(c, "runtime", "cstring16_lt"); break;
+		case Token_Gt:    add_package_dependency(c, "runtime", "cstring16_gt"); break;
+		case Token_LtEq:  add_package_dependency(c, "runtime", "cstring16_le"); break;
+		case Token_GtEq:  add_package_dependency(c, "runtime", "cstring16_ge"); break;
+		}
+	} else if (is_type_string16(x) || is_type_string16(y)) {
+		switch (op) {
+		case Token_CmpEq: add_package_dependency(c, "runtime", "string16_eq"); break;
+		case Token_NotEq: add_package_dependency(c, "runtime", "string16_ne"); break;
+		case Token_Lt:    add_package_dependency(c, "runtime", "string16_lt"); break;
+		case Token_Gt:    add_package_dependency(c, "runtime", "string16_gt"); break;
+		case Token_LtEq:  add_package_dependency(c, "runtime", "string16_le"); break;
+		case Token_GtEq:  add_package_dependency(c, "runtime", "string16_ge"); break;
+		}
+	} else if (is_type_string(x) || is_type_string(y)) {
+		switch (op) {
+		case Token_CmpEq: add_package_dependency(c, "runtime", "string_eq"); break;
+		case Token_NotEq: add_package_dependency(c, "runtime", "string_ne"); break;
+		case Token_Lt:    add_package_dependency(c, "runtime", "string_lt"); break;
+		case Token_Gt:    add_package_dependency(c, "runtime", "string_gt"); break;
+		case Token_LtEq:  add_package_dependency(c, "runtime", "string_le"); break;
+		case Token_GtEq:  add_package_dependency(c, "runtime", "string_ge"); break;
+		}
+	} else if (is_type_complex(x) || is_type_complex(y)) {
+		switch (op) {
+		case Token_CmpEq:
+			switch (8*size) {
+			case 64:  add_package_dependency(c, "runtime", "complex64_eq");  break;
+			case 128: add_package_dependency(c, "runtime", "complex128_eq"); break;
+			}
+			break;
+		case Token_NotEq:
+			switch (8*size) {
+			case 64:  add_package_dependency(c, "runtime", "complex64_ne");  break;
+			case 128: add_package_dependency(c, "runtime", "complex128_ne"); break;
+			}
+			break;
+		}
+	} else if (is_type_quaternion(x) || is_type_quaternion(y)) {
+		switch (op) {
+		case Token_CmpEq:
+			switch (8*size) {
+			case 128: add_package_dependency(c, "runtime", "quaternion128_eq");  break;
+			case 256: add_package_dependency(c, "runtime", "quaternion256_eq"); break;
+			}
+			break;
+		case Token_NotEq:
+			switch (8*size) {
+			case 128: add_package_dependency(c, "runtime", "quaternion128_ne");  break;
+			case 256: add_package_dependency(c, "runtime", "quaternion256_ne"); break;
+			}
+			break;
+		}
+	}
+}
 
 gb_internal void check_comparison(CheckerContext *c, Ast *node, Operand *x, Operand *y, TokenKind op) {
 	if (x->mode == Addressing_Type && y->mode == Addressing_Type) {
@@ -3911,7 +4009,13 @@ gb_internal void check_comparison(CheckerContext *c, Ast *node, Operand *x, Oper
 						}
 					}
 				} else {
-					x->value = exact_value_bool(compare_exact_values(op, x->value, y->value));
+					i64 count = 0;
+					i64 index_offset = 0;
+					if (constant_aggregate_elem_type(x->type, &count, &index_offset) != nullptr) {
+						x->value = exact_value_bool(are_constant_values_equal(x->value, y->value, x->type) == (op == Token_CmpEq));
+					} else {
+						x->value = exact_value_bool(compare_exact_values(op, x->value, y->value));
+					}
 				}
 			} else {
 				x->mode = Addressing_Value;
@@ -3922,77 +4026,7 @@ gb_internal void check_comparison(CheckerContext *c, Ast *node, Operand *x, Oper
 			update_untyped_expr_type(c, x->expr, default_type(x->type), true);
 			update_untyped_expr_type(c, y->expr, default_type(y->type), true);
 
-			i64 size = 0;
-			if (!is_type_untyped(x->type)) size = gb_max(size, type_size_of(x->type));
-			if (!is_type_untyped(y->type)) size = gb_max(size, type_size_of(y->type));
-
-			if (is_type_cstring(x->type) && is_type_cstring(y->type)) {
-				switch (op) {
-				case Token_CmpEq: add_package_dependency(c, "runtime", "cstring_eq"); break;
-				case Token_NotEq: add_package_dependency(c, "runtime", "cstring_ne"); break;
-				case Token_Lt:    add_package_dependency(c, "runtime", "cstring_lt"); break;
-				case Token_Gt:    add_package_dependency(c, "runtime", "cstring_gt"); break;
-				case Token_LtEq:  add_package_dependency(c, "runtime", "cstring_le"); break;
-				case Token_GtEq:  add_package_dependency(c, "runtime", "cstring_ge"); break;
-				}
-			} else if (is_type_cstring16(x->type) && is_type_cstring16(y->type)) {
-				switch (op) {
-				case Token_CmpEq: add_package_dependency(c, "runtime", "cstring16_eq"); break;
-				case Token_NotEq: add_package_dependency(c, "runtime", "cstring16_ne"); break;
-				case Token_Lt:    add_package_dependency(c, "runtime", "cstring16_lt"); break;
-				case Token_Gt:    add_package_dependency(c, "runtime", "cstring16_gt"); break;
-				case Token_LtEq:  add_package_dependency(c, "runtime", "cstring16_le"); break;
-				case Token_GtEq:  add_package_dependency(c, "runtime", "cstring16_ge"); break;
-				}
-			} else if (is_type_string16(x->type) || is_type_string16(y->type)) {
-				switch (op) {
-				case Token_CmpEq: add_package_dependency(c, "runtime", "string16_eq"); break;
-				case Token_NotEq: add_package_dependency(c, "runtime", "string16_ne"); break;
-				case Token_Lt:    add_package_dependency(c, "runtime", "string16_lt"); break;
-				case Token_Gt:    add_package_dependency(c, "runtime", "string16_gt"); break;
-				case Token_LtEq:  add_package_dependency(c, "runtime", "string16_le"); break;
-				case Token_GtEq:  add_package_dependency(c, "runtime", "string16_ge"); break;
-				}
-			} else if (is_type_string(x->type) || is_type_string(y->type)) {
-				switch (op) {
-				case Token_CmpEq: add_package_dependency(c, "runtime", "string_eq"); break;
-				case Token_NotEq: add_package_dependency(c, "runtime", "string_ne"); break;
-				case Token_Lt:    add_package_dependency(c, "runtime", "string_lt"); break;
-				case Token_Gt:    add_package_dependency(c, "runtime", "string_gt"); break;
-				case Token_LtEq:  add_package_dependency(c, "runtime", "string_le"); break;
-				case Token_GtEq:  add_package_dependency(c, "runtime", "string_ge"); break;
-				}
-			} else if (is_type_complex(x->type) || is_type_complex(y->type)) {
-				switch (op) {
-				case Token_CmpEq:
-					switch (8*size) {
-					case 64:  add_package_dependency(c, "runtime", "complex64_eq");  break;
-					case 128: add_package_dependency(c, "runtime", "complex128_eq"); break;
-					}
-					break;
-				case Token_NotEq:
-					switch (8*size) {
-					case 64:  add_package_dependency(c, "runtime", "complex64_ne");  break;
-					case 128: add_package_dependency(c, "runtime", "complex128_ne"); break;
-					}
-					break;
-				}
-			} else if (is_type_quaternion(x->type) || is_type_quaternion(y->type)) {
-				switch (op) {
-				case Token_CmpEq:
-					switch (8*size) {
-					case 128: add_package_dependency(c, "runtime", "quaternion128_eq");  break;
-					case 256: add_package_dependency(c, "runtime", "quaternion256_eq"); break;
-					}
-					break;
-				case Token_NotEq:
-					switch (8*size) {
-					case 128: add_package_dependency(c, "runtime", "quaternion128_ne");  break;
-					case 256: add_package_dependency(c, "runtime", "quaternion256_ne"); break;
-					}
-					break;
-				}
-			}
+			add_comparison_procedure_dependency(c, op, x->type, y->type);
 		}
 
 		x->type = t_untyped_bool;
@@ -4180,7 +4214,9 @@ gb_internal bool check_is_castable_to(CheckerContext *c, Operand *operand, Type 
 
 
 	if (dst->kind == Type_Array && src->kind == Type_Array) {
-		if (dst->Array.count == src->Array.count) {
+		// NOTE: matches lb_emit_conv, a shallower array is broadcast below rather than converted element by element
+		if (dst->Array.count == src->Array.count &&
+		    type_array_depth(dst) == type_array_depth(src)) {
 			if (are_types_identical(dst->Array.elem, src->Array.elem)) {
 				return true;
 			}
@@ -4293,7 +4329,7 @@ gb_internal bool check_is_castable_to(CheckerContext *c, Operand *operand, Type 
 	}
 
 	// []byte/[]u8 <-> string (not cstring)
-	if (is_type_u8_slice(src) && (is_type_string(dst) && !is_type_cstring(dst))) {
+	if (is_type_u8_slice(src) && are_types_identical(dst, t_string)) {
 		return true;
 	}
 
@@ -4432,6 +4468,9 @@ gb_internal bool check_cast_internal(CheckerContext *c, Operand *x, Type *type) 
 		Type *elem = core_array_type(bt);
 
 		if (core_type(bt)->kind == Type_Basic) {
+			if (is_type_bit_set(x->type)) {
+				return false;
+			}
 			return check_representable_as_constant(c, x->value, type, &x->value) ||
 			       (is_type_pointer(type) && check_is_castable_to(c, x, type));
 		} else if (!are_types_identical(elem, bt) && elem->kind == Type_Basic && x->type->kind == Type_Basic) {
@@ -4491,7 +4530,7 @@ gb_internal void check_cast(CheckerContext *c, Operand *x, Type *type, bool forb
 
 		ERROR_BLOCK();
 		error(x->expr, "Cannot cast '%s' as '%s' from '%s'", expr_str, to_type, from_type);
-		if (is_const_expr) {
+		if (is_const_expr && !is_type_bit_set(x->type)) {
 			gbString val_str = exact_value_to_string(x->value);
 			if (is_type_float(x->type) && is_type_integer(type)) {
 				error_line("\t%s cannot be represented without truncation/rounding as the type '%s'\n", val_str, to_type);
@@ -4585,12 +4624,20 @@ gb_internal void check_cast(CheckerContext *c, Operand *x, Type *type, bool forb
 		}
 	}
 
-	// In this case, the cast involves array programming
-	// so the operand needs to be a computed value
-	if (!is_type_array_like(x->type) && is_type_array_like(type) && !is_type_soa_of_array(x->type, type)) {
+	// In this case, the cast involves array programming, so the operand needs to be a computed
+	// value, unless it is a constant broadcast to an array of a constant type, which stays constant
+	if (!is_type_array_like(x->type) && is_type_array_like(type) && !is_type_soa_of_array(x->type, type) &&
+	    !(x->mode == Addressing_Constant && is_type_constant_type(type))) {
 		x->mode = Addressing_Value;
 	}
 	x->type = type;
+}
+
+gb_internal bool is_type_distinct_named(Type *t) {
+	if (t == nullptr || t->kind != Type_Named || t->Named.type_name == nullptr) {
+		return false;
+	}
+	return !t->Named.type_name->TypeName.is_type_alias;
 }
 
 gb_internal bool check_transmute(CheckerContext *c, Ast *node, Operand *o, Type *t, bool forbid_identical = false) {
@@ -4664,8 +4711,10 @@ gb_internal bool check_transmute(CheckerContext *c, Ast *node, Operand *o, Type 
 		if (are_types_identical(src_bt, dst_bt)) {
 			return true;
 		}
-		if ((is_type_integer(src_t) && is_type_integer(dst_t)) ||
-		    is_type_integer(src_t) && is_type_bit_set(dst_t)) {
+		if ((is_type_integer(src_t) || is_type_bit_set(src_t)) &&
+		    (is_type_integer(dst_t) || is_type_bit_set(dst_t))) {
+			bool src_unsigned = is_type_unsigned(src_t) || is_type_bit_set(src_t);
+			bool dst_unsigned = is_type_unsigned(dst_t) || is_type_bit_set(dst_t);
 			if (types_have_same_internal_endian(src_t, dst_t)) {
 				ExactValue src_v = exact_value_to_integer(o->value);
 				GB_ASSERT(src_v.kind == ExactValue_Integer || src_v.kind == ExactValue_Invalid);
@@ -4681,11 +4730,11 @@ gb_internal bool check_transmute(CheckerContext *c, Ast *node, Operand *o, Type 
 				BigInt sz_in_bits = big_int_make_i64(srcz*8);
 				big_int_shl_eq(&umax, &sz_in_bits);
 
-				if (is_type_unsigned(src_t) && !is_type_unsigned(dst_t)) {
+				if (src_unsigned && !dst_unsigned) {
 					if (big_int_cmp(&v, &smax) > 0) {
 						big_int_sub_eq(&v, &umax);
 					}
-				} else if (!is_type_unsigned(src_t) && is_type_unsigned(dst_t)) {
+				} else if (!src_unsigned && dst_unsigned) {
 					if (big_int_is_neg(&v)) {
 						big_int_add_eq(&v, &umax);
 					}
@@ -4712,7 +4761,8 @@ gb_internal bool check_transmute(CheckerContext *c, Ast *node, Operand *o, Type 
 			} else if (is_type_internally_pointer_like(src_t) &&
 			           is_type_internally_pointer_like(dst_t)) {
 				error(o->expr, "Use of 'transmute' where 'cast' would be preferred since the types are pointer-like");
-			} else if (are_types_identical(src_bt, dst_bt)) {
+			} else if (!is_type_distinct_named(src_t) && !is_type_distinct_named(dst_t) &&
+			           are_types_identical(src_bt, dst_bt)) {
 				gbString oper_str = expr_to_string(o->expr);
 				gbString to_type  = type_to_string(dst_t);
 				error(o->expr, "Unneeded transmute of '%s' to identical type '%s'", oper_str, to_type);
@@ -6216,6 +6266,11 @@ gb_internal ExactValue get_constant_field_single(CheckerContext *c, ExactValue v
 					}
 
 				}
+
+				// Use the zero value if it is not found
+				if (success_) *success_ = true;
+				if (finish_) *finish_ = true;
+				return empty_exact_value;
 			}
 		} else {
 			i32 count = (i32)cl->elems.count;
@@ -6408,6 +6463,67 @@ gb_internal ExactValue get_constant_soa_field(Type *soa, ExactValue value, Selec
 	return result->tav.value();
 }
 
+gb_internal Type *constant_aggregate_elem_type(Type *type, i64 *count, i64 *index_offset) {
+	Type *bt = core_type(type);
+	if (bt == nullptr || !is_type_constant_type(bt)) {
+		return nullptr;
+	}
+	*index_offset = 0;
+	switch (bt->kind) {
+	case Type_Array:
+		*count = bt->Array.count;
+		return bt->Array.elem;
+	case Type_EnumeratedArray:
+		*count = bt->EnumeratedArray.count;
+		*index_offset = exact_value_to_i64(*bt->EnumeratedArray.min_value);
+		return bt->EnumeratedArray.elem;
+	case Type_Matrix:
+		*count = bt->Matrix.row_count * bt->Matrix.column_count;
+		return bt->Matrix.elem;
+	case Type_SimdVector:
+		*count = bt->SimdVector.count;
+		return bt->SimdVector.elem;
+	}
+	return nullptr;
+}
+
+// NOTE: elements omitted from a constant compound literal are reported as an invalid value;
+// for simple types and bit_sets, use the zero value of the type, and for arrays, enumerated
+// arrays, matrices and simd vectors an empty compound literal, so that it can be used in
+// further constant evaluation
+gb_internal ExactValue constant_zero_value_if_omitted(ExactValue value, Type *type, Ast *node) {
+	if (value.kind != ExactValue_Invalid || type == nullptr) {
+		return value;
+	}
+	i64 count = 0;
+	i64 index_offset = 0;
+	if (node != nullptr && constant_aggregate_elem_type(type, &count, &index_offset) != nullptr) {
+		Ast *zero = ast_compound_lit(node->file(), nullptr, {}, ast_token(node), ast_end_token(node));
+		zero->tav.mode = Addressing_Constant;
+		zero->tav.type = type;
+		zero->tav.set_value(exact_value_compound(zero));
+		return zero->tav.value();
+	}
+	if (is_type_bit_set(type)) {
+		return exact_value_i64(0);
+	} else if (is_type_boolean(type)) {
+		return exact_value_bool(false);
+	} else if (is_type_integer(type) || is_type_rune(type) || is_type_enum(type)) {
+		return exact_value_i64(0);
+	} else if (is_type_float(type)) {
+		return exact_value_float(0);
+	} else if (is_type_complex(type)) {
+		return exact_value_complex(0, 0);
+	} else if (is_type_quaternion(type)) {
+		return exact_value_quaternion(0, 0, 0, 0);
+	} else if (is_type_string16(type)) {
+		return exact_value_string16({});
+	} else if (is_type_string(type) && !is_type_cstring(type) && !is_type_cstring16(type)) {
+		return exact_value_string({});
+	}
+	return value;
+}
+
 gb_internal ExactValue get_constant_field(CheckerContext *c, Operand const *operand, Selection sel, bool *success_) {
 	if (operand->mode != Addressing_Constant) {
 		if (success_) *success_ = false;
@@ -6493,6 +6609,14 @@ gb_internal ExactValue get_constant_field(CheckerContext *c, Operand const *oper
 
 		if (success_) *success_ = false;
 		return empty_exact_value;
+	}
+
+	i64 count = 0;
+	i64 index_offset = 0;
+	if (value.kind != ExactValue_Invalid && !is_type_matrix(operand->type) &&
+	    constant_aggregate_elem_type(operand->type, &count, &index_offset) != nullptr) {
+		if (success_) *success_ = true;
+		return value;
 	}
 
 	if (success_) *success_ = true;
@@ -6986,6 +7110,7 @@ gb_internal Entity *check_selector(CheckerContext *c, Operand *operand, Ast *nod
 		bool success = false;
 		ExactValue field_value = get_constant_field(c, operand, sel, &success);
 		if (success) {
+			field_value = constant_zero_value_if_omitted(field_value, entity->type, node);
 			operand->mode = Addressing_Constant;
 			operand->expr = node;
 			operand->value = field_value;
@@ -7011,6 +7136,7 @@ gb_internal Entity *check_selector(CheckerContext *c, Operand *operand, Ast *nod
 		bool success = false;
 		ExactValue field_value = get_constant_field(c, operand, sel, &success);
 		if (success) {
+			field_value = constant_zero_value_if_omitted(field_value, entity->type, node);
 			operand->mode = Addressing_Constant;
 			operand->expr = node;
 			operand->value = field_value;
@@ -7714,7 +7840,20 @@ gb_internal CallArgumentError check_call_arguments_internal(CheckerContext *c, A
 
 			if (vari_expand) {
 				if (variadic_operands.count == 0) {
-					error(call, "'..' in the wrong position");
+					if (show_error) {
+						String variadic_name = pt->params->Tuple.variables[pt->variadic_index]->token.string;
+						if (positional_operands.count == 0) {
+							error(ce->ellipsis, "'..' must expand into the variadic parameter '%.*s'", LIT(variadic_name));
+						} else {
+							isize index = positional_operands.count-1;
+							Ast *expanded = positional_operands[index].expr;
+							String param_name = pt->params->Tuple.variables[index]->token.string;
+							gbString expr_str = expr_to_string(expanded);
+							error(expanded, "'..%s' is in the position of parameter '%.*s', but '..' must expand into the variadic parameter '%.*s'", expr_str, LIT(param_name), LIT(variadic_name));
+							gb_string_free(expr_str);
+						}
+					}
+					return CallArgumentError_NonVariadicExpand;
 				} else {
 					GB_ASSERT(variadic_operands.count != 0);
 					*variadic_operand = variadic_operands[0];
@@ -7774,10 +7913,14 @@ gb_internal CallArgumentError check_call_arguments_internal(CheckerContext *c, A
 				}
 
 				if (!context_allocator_error) {
-					if (is_type_polymorphic(e->type) && e->Variable.param_value.kind == ParameterValue_Constant) {
-						// NOTE(bill): The parameter type is still polymorphic, so a constant default (e.g. `y: T = 0`) cannot be typed as '$T' here.
-						// Defer it like an untyped argument: determination resolves the parameter from the other arguments, then the default
-						// is taken from the instantiated procedure's parameter, which was checked in the callee's scope against the concrete type.
+					if (is_type_polymorphic(e->type) && (e->Variable.param_value.kind == ParameterValue_Constant || e->Variable.param_value.kind == ParameterValue_Deferred)) {
+						// NOTE(Jeroen): The parameter type is still polymorphic, so a constant default
+						// (e.g. `y: T = 0`) or a deferred one (e.g. `y: T = T{}`)
+						// cannot be typed as '$T' here.
+						// Defer it like an untyped argument: determination resolves the parameter
+						// from the other arguments, then the default is taken from the instantiated
+						// procedure's parameter, which was checked in the callee's scope
+						// against the concrete type.
 						ordered_operands[i].mode = Addressing_Invalid;
 						ordered_operands[i].type = t_invalid;
 						ordered_operands[i].expr = e->Variable.param_value.original_ast_expr;
@@ -10652,7 +10795,15 @@ gb_internal bool check_set_index_data(Operand *o, Type *t, bool indirection, i64
 
 	case Type_Slice:
 		o->type = t->Slice.elem;
-		if (o->mode != Addressing_Constant) {
+		if (o->mode == Addressing_Constant) {
+			if (o->value.kind == ExactValue_String) {
+				// NOTE: a slice from '#load' holds its bytes as a string
+				i64 elem_size = type_size_of(t->Slice.elem);
+				if (elem_size > 0) {
+					*max_count = o->value.value_string.len / elem_size;
+				}
+			}
+		} else {
 			o->mode = Addressing_Variable;
 		}
 		return true;
@@ -10817,12 +10968,7 @@ gb_internal bool check_range(CheckerContext *c, Ast *node, bool is_for_loop, Ope
 			return false;
 		}
 
-		ExactValue inline_for_depth = exact_value_sub(b, a);
-		if (ie->op.kind != Token_RangeHalf) {
-			inline_for_depth = exact_value_increment_one(inline_for_depth);
-		}
-
-		if (inline_for_depth_) *inline_for_depth_ = inline_for_depth;
+		if (inline_for_depth_) *inline_for_depth_ = exact_value_interval_count(ie->op.kind, a, b);
 	} else if (inline_for_depth_ != nullptr) {
 		error(ie->op, "Interval expressions must be constant");
 		return false;
@@ -11805,12 +11951,12 @@ gb_internal ExprKind check_or_branch_expr(CheckerContext *c, Operand *o, Ast *no
 	case Token_or_break:
 		node->viral_state_flags |= ViralStateFlag_ContainsOrBreak;
 		if ((c->stmt_flags & Stmt_BreakAllowed) == 0 && label == nullptr) {
-			error(be->token, "'%.*s' only allowed in non-inline loops or 'switch' statements", LIT(name));
+			error(be->token, "'%.*s' only allowed in loops or 'switch' statements", LIT(name));
 		}
 		break;
 	case Token_or_continue:
 		if ((c->stmt_flags & Stmt_ContinueAllowed) == 0 && label == nullptr) {
-			error(be->token, "'%.*s' only allowed in non-inline loops", LIT(name));
+			error(be->token, "'%.*s' only allowed in loops", LIT(name));
 		}
 		break;
 	}
@@ -13696,6 +13842,10 @@ gb_internal ExprKind check_index_expr(CheckerContext *c, Operand *o, Ast *node, 
 			o->mode = Addressing_Invalid;
 			o->expr = node;
 			return kind;
+		} else if (ok && is_type_slice(t) && o->value.kind == ExactValue_String && type_size_of(o->type) != 1) {
+			// NOTE: an element of a '#load'ed slice wider than a byte is not folded into a
+			// constant, it is read from the loaded data instead
+			o->mode = Addressing_Value;
 		} else if (ok && !is_type_matrix(t)) {
 			TypeAndValue tav = type_and_value_of_expr(ie->expr);
 			ExactValue value = tav.value;
@@ -13715,6 +13865,7 @@ gb_internal ExprKind check_index_expr(CheckerContext *c, Operand *o, Ast *node, 
 				o->expr = node;
 				return kind;
 			}
+			o->value = constant_zero_value_if_omitted(o->value, o->type, node);
 		}
 	}
 
@@ -14229,6 +14380,19 @@ gb_internal ExprKind check_expr_base_internal(CheckerContext *c, Operand *o, Ast
 			return kind;
 		}
 		Type *type = o->type;
+		Ast *load = unparen_expr(tc->expr);
+		if (is_load_directive_call(load) && load->CallExpr.args.count == 1 && is_valid_type_for_load(type)) {
+			gbString path     = expr_to_string(load->CallExpr.args[0]);
+			gbString type_str = type_to_string(type);
+			ERROR_BLOCK();
+			error(node, "'%.*s' cannot be applied to a '#load' without an explicit type, as the '#load' would load the file as the target type", LIT(tc->token.string));
+			error_line("\tSuggestion: '#load(%s, %s)' loads the file as '%s'\n", path, type_str, type_str);
+			gb_string_free(type_str);
+			gb_string_free(path);
+			o->mode = Addressing_Invalid;
+			o->expr = node;
+			return kind;
+		}
 		check_expr_base(c, o, tc->expr, type);
 		node->viral_state_flags |= tc->expr->viral_state_flags;
 
@@ -14246,6 +14410,7 @@ gb_internal ExprKind check_expr_base_internal(CheckerContext *c, Operand *o, Ast
 				break;
 			}
 		}
+		o->expr = node;
 		return Expr_Expr;
 	case_end;
 
@@ -14433,15 +14598,21 @@ gb_internal ExprKind check_expr_base(CheckerContext *c, Operand *o, Ast *node, T
 	if (o->type != nullptr) {
 		if (type_hint != nullptr) {
 			Type *elem_type = core_broadcastable_elem_type(type_hint);
+			bool constant_became_value = false;
 			if (is_type_untyped(o->type)) {
 				if (is_type_union(elem_type)) {
 					// NOTE: record it first so convert_to_typed's final update keeps a constant that becomes a value (e.g. broadcast to an array variant)
+					bool was_constant = o->mode == Addressing_Constant;
 					add_untyped(c, node, o->mode, o->type, o->value);
 					convert_to_typed(c, o, elem_type);
+					constant_became_value = was_constant && o->mode == Addressing_Value;
 				}
 			}
 			if (type_conversion_is_variant(elem_type, o->type)) {
 				o->value.variant_type = o->type;
+				if (constant_became_value) {
+					add_type_and_value(c, node, Addressing_Constant, o->type, o->value);
+				}
 			}
 		}
 		if (is_type_untyped(o->type)) {
@@ -14639,7 +14810,126 @@ gb_internal ExactValue compound_lit_elem_value(Ast *elem) {
 	return elem->tav.value();
 }
 
+struct ConstantAggregateRun {
+	i64        lo;
+	i64        hi;
+	ExactValue value;
+};
+
+gb_internal bool constant_aggregate_runs(ExactValue value, Type *type, i64 index_offset, i64 count, Array<ConstantAggregateRun> *runs) {
+	if (value.kind == ExactValue_Invalid) {
+		return true;
+	}
+	if (value.kind != ExactValue_Compound) {
+		Type *bt = core_type(type);
+		if (bt->kind != Type_Matrix) {
+			array_add(runs, ConstantAggregateRun{0, count-1, value});
+			return true;
+		}
+		i64 columns = bt->Matrix.column_count;
+		i64 diagonal = gb_min(bt->Matrix.row_count, columns);
+		for (i64 i = 0; i < diagonal; i++) {
+			array_add(runs, ConstantAggregateRun{i*columns + i, i*columns + i, value});
+		}
+		return true;
+	}
+	ast_node(cl, CompoundLit, value.value_compound);
+	for_array(i, cl->elems) {
+		Ast *elem = cl->elems[i];
+		if (elem->kind != Ast_FieldValue) {
+			array_add(runs, ConstantAggregateRun{i, i, elem->tav.value()});
+			continue;
+		}
+		ast_node(fv, FieldValue, elem);
+		ExactValue elem_value = fv->value->tav.value();
+		if (is_ast_range(fv->field)) {
+			ast_node(ie, BinaryExpr, fv->field);
+			TypeAndValue lo = type_and_value_of_expr(ie->left);
+			TypeAndValue hi = type_and_value_of_expr(ie->right);
+			if (lo.mode != Addressing_Constant || hi.mode != Addressing_Constant) {
+				return false;
+			}
+			i64 last = exact_value_to_i64(hi.value) - index_offset;
+			if (ie->op.kind == Token_RangeHalf) {
+				last -= 1;
+			}
+			array_add(runs, ConstantAggregateRun{exact_value_to_i64(lo.value) - index_offset, last, elem_value});
+		} else {
+			if (fv->field->tav.mode != Addressing_Constant) {
+				return false;
+			}
+			i64 index = exact_value_to_i64(fv->field->tav.value()) - index_offset;
+			array_add(runs, ConstantAggregateRun{index, index, elem_value});
+		}
+	}
+	return true;
+}
+
+gb_internal bool are_constant_values_equal(ExactValue x, ExactValue y, Type *type) {
+	i64 count = 0;
+	i64 index_offset = 0;
+	Type *elem_type = constant_aggregate_elem_type(type, &count, &index_offset);
+	if (elem_type == nullptr) {
+		x = constant_zero_value_if_omitted(x, type, nullptr);
+		y = constant_zero_value_if_omitted(y, type, nullptr);
+		if (x.kind == ExactValue_Invalid || y.kind == ExactValue_Invalid) {
+			return x.kind == y.kind;
+		}
+		return compare_exact_values(Token_CmpEq, x, y);
+	}
+
+	TEMPORARY_ALLOCATOR_GUARD();
+	auto x_runs = array_make<ConstantAggregateRun>(temporary_allocator(), 0, 16);
+	auto y_runs = array_make<ConstantAggregateRun>(temporary_allocator(), 0, 16);
+	if (!constant_aggregate_runs(x, type, index_offset, count, &x_runs) || !constant_aggregate_runs(y, type, index_offset, count, &y_runs)) {
+		return false;
+	}
+
+	auto by_lo = [](void const *a, void const *b) -> int {
+		i64 a_lo = (cast(ConstantAggregateRun const *)a)->lo;
+		i64 b_lo = (cast(ConstantAggregateRun const *)b)->lo;
+		return (a_lo > b_lo) - (a_lo < b_lo);
+	};
+	array_sort(x_runs, by_lo);
+	array_sort(y_runs, by_lo);
+
+	auto starts = array_make<i64>(temporary_allocator(), 0, 2*(x_runs.count + y_runs.count) + 1);
+	array_add(&starts, i64(0));
+	for (auto const &r : x_runs) { array_add(&starts, r.lo); array_add(&starts, r.hi+1); }
+	for (auto const &r : y_runs) { array_add(&starts, r.lo); array_add(&starts, r.hi+1); }
+	auto ascending = [](void const *a, void const *b) -> int {
+		i64 a_at = *cast(i64 const *)a;
+		i64 b_at = *cast(i64 const *)b;
+		return (a_at > b_at) - (a_at < b_at);
+	};
+	array_sort(starts, ascending);
+
+	isize xi = 0;
+	isize yi = 0;
+	for_array(i, starts) {
+		i64 at = starts[i];
+		if (at >= count || (i > 0 && at == starts[i-1])) {
+			continue;
+		}
+		while (xi < x_runs.count && x_runs[xi].hi < at) { xi += 1; }
+		while (yi < y_runs.count && y_runs[yi].hi < at) { yi += 1; }
+		ExactValue xv = (xi < x_runs.count && x_runs[xi].lo <= at) ? x_runs[xi].value : ExactValue{};
+		ExactValue yv = (yi < y_runs.count && y_runs[yi].lo <= at) ? y_runs[yi].value : ExactValue{};
+		if (!are_constant_values_equal(xv, yv, elem_type)) {
+			return false;
+		}
+	}
+	return true;
+}
+
 gb_internal bool compare_exact_values_compound_lit(TokenKind op, ExactValue x, ExactValue y) {
+	i64 count = 0;
+	i64 index_offset = 0;
+	Type *type = x.value_compound->tav.type;
+	if (constant_aggregate_elem_type(type, &count, &index_offset) != nullptr) {
+		return are_constant_values_equal(x, y, type) == (op == Token_CmpEq);
+	}
+
 	ast_node(x_cl, CompoundLit, x.value_compound);
 	ast_node(y_cl, CompoundLit, y.value_compound);
 

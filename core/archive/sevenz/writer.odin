@@ -116,6 +116,7 @@ commit :: proc(sw: ^Writer) -> (err: Error) {
 	defer if err != nil {
 		sw.err = err
 	}
+	archive._vfs_flush_writer(sw.vfs) or_return
 	switch sw.mode {
 	case .Stream:
 		_commit_archive(sw) or_return
@@ -139,6 +140,7 @@ Inputs:
 - sw: The writer; a stream given to `create_from_stream` or `update_from_stream` is left open
 */
 close_writer :: proc(sw: ^Writer) {
+	archive._vfs_destroy(sw.vfs)
 	if sw.active && !sw.committed {
 		_restore_original(sw)
 	}
@@ -531,9 +533,13 @@ _entry_name :: proc(sw: ^Writer, path: string) -> (err: Error) {
 		if len(name) >= 2 && name[1] == ':' {
 			name = name[2:]
 		}
+	} else when ODIN_OS == .UEFI {
+		if i := strings.index_byte(name, ':'); i >= 0 {
+			name = name[i + 1:]
+		}
 	}
 	append(&sw.name, name) or_return
-	when ODIN_OS == .Windows {
+	when ODIN_OS == .Windows || ODIN_OS == .UEFI {
 		for &c in sw.name {
 			if c == '\\' {
 				c = '/'
@@ -1041,9 +1047,9 @@ _encoder_init :: proc(e: ^Encoder, sw: ^Writer, setup: Coder_Setup, size, hint: 
 	case .BZip2:
 		bzip2.writer_init(&e.bzip2, w, bzip2.Level(setup.level), options, sw.allocator) or_return
 	case .Deflate:
-		deflate.writer_init(&e.deflate, w, .Raw, deflate.Deflate_Level(setup.level), options, sw.allocator) or_return
+		deflate.writer_init(&e.deflate, w, .Raw, deflate.Deflate_Level(setup.level), options, allocator = sw.allocator) or_return
 	case .Deflate64:
-		deflate.writer_init(&e.deflate, w, .Raw64, deflate.Deflate_Level(setup.level), options, sw.allocator) or_return
+		deflate.writer_init(&e.deflate, w, .Raw64, deflate.Deflate_Level(setup.level), options, allocator = sw.allocator) or_return
 	}
 	return 0, nil
 }

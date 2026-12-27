@@ -175,6 +175,7 @@ struct lbModule {
 	AstPackage * pkg;  // possibly associated
 	AstFile *    file; // possibly associated
 	char const * module_name;
+	String       file_stem; 
 
 	NamedMetaDataKind metadata_kinds[5];
 	isize metadata_kind_count;
@@ -288,6 +289,7 @@ struct lbGenerator : LinkerData {
 
 	bool modules_in_parallel;
 
+	String target_cpu;
 	String target_features;
 	String tune_cpu; // empty: tune for the target CPU
 
@@ -618,6 +620,7 @@ gb_internal lbContextData *lb_push_context_onto_stack_from_implicit_parameter(lb
 
 gb_internal lbAddr lb_add_global_generated_from_procedure(lbProcedure *p, Type *type, lbValue value={});
 gb_internal lbAddr lb_add_global_generated_with_name(lbModule *m, Type *type, lbValue value, String name, Entity **entity_=nullptr);
+gb_internal LLVMValueRef lb_add_private_constant(lbModule *m, LLVMValueRef value, unsigned alignment);
 gb_internal lbAddr lb_add_local(lbProcedure *p, Type *type, Entity *e=nullptr, bool zero_init=true, bool force_no_init=false);
 
 gb_internal bool lb_lifetime_markers_enabled(void);
@@ -720,6 +723,7 @@ gb_internal LLVMValueRef llvm_const_named_struct(lbModule *m, Type *t, LLVMValue
 gb_internal LLVMValueRef llvm_const_slice_with_type(lbModule *m, Type *t, LLVMValueRef data, LLVMValueRef len);
 gb_internal LLVMValueRef llvm_const_named_struct_internal(lbModule *m, LLVMTypeRef t, LLVMValueRef *values, isize value_count_);
 gb_internal void lb_set_entity_from_other_modules_linkage_correctly(lbModule *other_module, Entity *e, String const &name);
+gb_internal void lb_set_separate_modules_visibility(LLVMValueRef value, Entity *e);
 
 gb_internal lbValue lb_expr_untyped_const_to_typed(lbModule *m, Ast *expr, Type *t);
 gb_internal bool lb_is_expr_untyped_const(Ast *expr);
@@ -747,7 +751,7 @@ gb_internal LLVMValueRef lb_mem_zero_ptr_internal(lbProcedure *p, LLVMValueRef p
 
 gb_internal bool lb_const_has_misaligned_pointer(LLVMTargetDataRef td, LLVMValueRef c, u64 offset, u64 base_align);
 gb_internal void lb_add_attribute_to_proc(lbModule *m, LLVMValueRef proc_value, char const *name, u64 value=0);
-gb_internal void lb_add_tune_cpu_to_proc(lbModule *m, LLVMValueRef proc_value);
+gb_internal void lb_add_target_attributes_to_proc(lbModule *m, LLVMValueRef proc_value);
 
 gb_internal gb_inline i64 lb_max_zero_init_size(void) {
 	if (build_context.metrics.os == TargetOs_darwin && build_context.metrics.arch == TargetArch_arm64) {
@@ -762,6 +766,7 @@ gb_internal LLVMTypeRef OdinLLVMGetArrayElementType(LLVMTypeRef type);
 gb_internal LLVMTypeRef OdinLLVMGetVectorElementType(LLVMTypeRef type);
 
 gb_internal String lb_filepath_ll_for_module(lbModule *m);
+gb_internal Array<lbModule *> lb_modules_in_order(lbGenerator *gen, gbAllocator allocator);
 
 gb_internal LLVMTypeRef lb_type_internal_for_procedures_raw(lbModule *m, Type *type);
 
@@ -869,6 +874,8 @@ lbCallingConventionKind const lb_calling_convention_map[ProcCC_MAX] = {
 	lbCallingConvention_PreserveAll,   // ProcCC_PreserveAll,
 
 	lbCallingConvention_X86_VectorCall, // ProcCC_VectorCall,
+
+	lbCallingConvention_C,             // ProcCC_COM, see lb_com_base_calling_convention
 };
 
 gb_internal lbCallingConventionKind lb_calling_convention_kind(ProcCallingConvention cc);

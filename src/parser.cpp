@@ -424,6 +424,7 @@ gb_internal Ast *clone_ast(Ast *node, AstFile *f) {
 		n->ForStmt.cond  = clone_ast(n->ForStmt.cond, f);
 		n->ForStmt.post  = clone_ast(n->ForStmt.post, f);
 		n->ForStmt.body  = clone_ast(n->ForStmt.body, f);
+		n->ForStmt.unroll_args = clone_ast_array(n->ForStmt.unroll_args, f);
 		break;
 	case Ast_RangeStmt:
 		n->RangeStmt.label = clone_ast(n->RangeStmt.label, f);
@@ -431,14 +432,7 @@ gb_internal Ast *clone_ast(Ast *node, AstFile *f) {
 		n->RangeStmt.vals  = clone_ast_array(n->RangeStmt.vals, f);
 		n->RangeStmt.expr  = clone_ast(n->RangeStmt.expr, f);
 		n->RangeStmt.body  = clone_ast(n->RangeStmt.body, f);
-		break;
-	case Ast_UnrollRangeStmt:
-		n->UnrollRangeStmt.args = clone_ast_array(n->UnrollRangeStmt.args, f);
-		n->UnrollRangeStmt.init = clone_ast(n->UnrollRangeStmt.init, f);
-		n->UnrollRangeStmt.val0 = clone_ast(n->UnrollRangeStmt.val0, f);
-		n->UnrollRangeStmt.val1 = clone_ast(n->UnrollRangeStmt.val1, f);
-		n->UnrollRangeStmt.expr = clone_ast(n->UnrollRangeStmt.expr, f);
-		n->UnrollRangeStmt.body = clone_ast(n->UnrollRangeStmt.body, f);
+		n->RangeStmt.unroll_args = clone_ast_array(n->RangeStmt.unroll_args, f);
 		break;
 	case Ast_CaseClause:
 		n->CaseClause.list  = clone_ast_array(n->CaseClause.list, f);
@@ -977,6 +971,9 @@ gb_internal ExactValue exact_value_from_token(AstFile *f, Token const &token) {
 				syntax_error(token, "Invalid float literal");
 			}
 			break;
+		case Token_Imag:
+			syntax_error(token, "Invalid imaginary literal");
+			break;
 		default:
 			syntax_error(token, "Invalid token literal");
 			break;
@@ -1220,20 +1217,6 @@ gb_internal Ast *ast_range_stmt(AstFile *f, Token token, Ast *init, Slice<Ast *>
 	result->RangeStmt.in_token = in_token;
 	result->RangeStmt.expr  = expr;
 	result->RangeStmt.body  = body;
-	return result;
-}
-
-gb_internal Ast *ast_unroll_range_stmt(AstFile *f, Token unroll_token, Ast *init, Slice<Ast *> args, Token for_token, Ast *val0, Ast *val1, Token in_token, Ast *expr, Ast *body) {
-	Ast *result = alloc_ast_node(f, Ast_UnrollRangeStmt);
-	result->UnrollRangeStmt.unroll_token = unroll_token;
-	result->UnrollRangeStmt.init      = init;
-	result->UnrollRangeStmt.args      = args;
-	result->UnrollRangeStmt.for_token = for_token;
-	result->UnrollRangeStmt.val0      = val0;
-	result->UnrollRangeStmt.val1      = val1;
-	result->UnrollRangeStmt.in_token  = in_token;
-	result->UnrollRangeStmt.expr      = expr;
-	result->UnrollRangeStmt.body      = body;
 	return result;
 }
 
@@ -2168,6 +2151,7 @@ gb_internal Ast *strip_or_return_expr(Ast *node) {
 
 
 gb_internal Ast *parse_value(AstFile *f);
+gb_internal Ast *parse_expect_operand(AstFile *f, Ast *expr, Token const &token);
 
 gb_internal Array<Ast *> parse_element_list(AstFile *f) {
 	auto elems = array_make<Ast *>(ast_allocator(f));
@@ -2175,9 +2159,11 @@ gb_internal Array<Ast *> parse_element_list(AstFile *f) {
 	while (f->curr_token.kind != Token_CloseBrace &&
 	       f->curr_token.kind != Token_EOF) {
 		Ast *elem = parse_value(f);
+		elem = parse_expect_operand(f, elem, f->curr_token);
 		if (f->curr_token.kind == Token_Eq) {
 			Token eq = expect_token(f, Token_Eq);
 			Ast *value = parse_value(f);
+			value = parse_expect_operand(f, value, f->curr_token);
 			elem = ast_field_value(f, elem, value, eq);
 		}
 
@@ -2373,8 +2359,21 @@ gb_internal bool ast_on_same_line(Token const &x, Ast *yp) {
 	return x.pos.line == y.pos.line;
 }
 
+// `parse_atom_expr` returns nothing when `allow_type` is set and there is no operand, e.g. the length in `[or_else 8]int`. 
+// `ast_binary_expr` checks the operands of the other binary operators.
+gb_internal Ast *parse_expect_operand(AstFile *f, Ast *expr, Token const &token) {
+	if (expr == nullptr) {
+		syntax_error(token, "Expected an operand");
+		expr = ast_bad_expr(f, token, token);
+	}
+	return expr;
+}
+
 gb_internal Ast *parse_inlining_or_tailing_operand(AstFile *f, Token token) {
 	Ast *expr = parse_unary_expr(f, false);
+	if (expr == nullptr) {
+		return parse_expect_operand(f, expr, f->curr_token);
+	}
 	Ast *e = strip_or_return_expr(expr);
 	if (e == nullptr) {
 		return expr;
@@ -2479,7 +2478,6 @@ gb_internal Ast *parse_check_directive_for_statement(Ast *s, Token const &tag_to
 		case Ast_WhenStmt:
 		case Ast_ForStmt:
 		case Ast_RangeStmt:
-		case Ast_UnrollRangeStmt:
 		case Ast_SwitchStmt:
 		case Ast_TypeSwitchStmt:
 		case Ast_ReturnStmt:
@@ -3191,7 +3189,7 @@ gb_internal Ast *parse_operand(AstFile *f, bool lhs) {
 		Token open, close;
 		// NOTE(bill): Skip the Paren Expression
 		open = expect_token(f, Token_OpenParen);
-		if (f->prev_token.kind == Token_CloseParen) {
+		if (f->curr_token.kind == Token_CloseParen) {
 			close = expect_token(f, Token_CloseParen);
 			syntax_error(open, "Invalid parentheses expression with no inside expression");
 			return ast_bad_expr(f, open, close);
@@ -3960,6 +3958,7 @@ gb_internal Ast *parse_call_expr(AstFile *f, Ast *operand) {
 	open_paren = expect_token(f, Token_OpenParen);
 
 	bool seen_ellipsis = false;
+	Token missing_ellipsis_operand = {};
 	while (f->curr_token.kind != Token_CloseParen &&
 	       f->curr_token.kind != Token_EOF) {
 		if (f->curr_token.kind == Token_Comma) {
@@ -3975,6 +3974,13 @@ gb_internal Ast *parse_call_expr(AstFile *f, Ast *operand) {
 		}
 
 		Ast *arg = parse_expr(f, false);
+		if (prefix_ellipsis && arg == nullptr) {
+			if (seen_ellipsis) {
+				arg = parse_expect_operand(f, arg, f->curr_token);
+			} else {
+				missing_ellipsis_operand = f->curr_token;
+			}
+		}
 		if (f->curr_token.kind == Token_Eq) {
 			Token eq = expect_token(f, Token_Eq);
 
@@ -3983,6 +3989,7 @@ gb_internal Ast *parse_call_expr(AstFile *f, Ast *operand) {
 			}
 
 			Ast *value = parse_value(f);
+			value = parse_expect_operand(f, value, f->curr_token);
 			arg = ast_field_value(f, arg, value, eq);
 		} else if (seen_ellipsis) {
 			syntax_error(arg, "Positional arguments are not allowed after '..'");
@@ -3999,6 +4006,10 @@ gb_internal Ast *parse_call_expr(AstFile *f, Ast *operand) {
 		if (!allow_field_separator(f)) {
 			break;
 		}
+	}
+	if (missing_ellipsis_operand.pos.line != 0 && args.count != 0) {
+		// A lone `..` is left for the checker to report but not one next to other arguments
+		syntax_error(missing_ellipsis_operand, "Expected an operand");
 	}
 	f->allow_newline = prev_allow_newline;
 	f->expr_level = prev_expr_level;
@@ -4024,7 +4035,7 @@ gb_internal void parse_check_or_return(Ast *operand, char const *msg) {
 		syntax_error_with_verbose(operand, "'or_return' use within %s is not wrapped in parentheses (...)", msg);
 		break;
 	case Ast_OrBranchExpr:
-		syntax_error_with_verbose(operand, "'%.*s' use within %s is not wrapped in parentheses (...)", msg, LIT(operand->OrBranchExpr.token.string));
+		syntax_error_with_verbose(operand, "'%.*s' use within %s is not wrapped in parentheses (...)", LIT(operand->OrBranchExpr.token.string), msg);
 		break;
 	}
 }
@@ -4242,12 +4253,14 @@ gb_internal Ast *parse_unary_expr(AstFile *f, bool lhs) {
 		Ast *type = parse_type(f);
 		expect_token(f, Token_CloseParen);
 		Ast *expr = parse_unary_expr(f, lhs);
+		expr = parse_expect_operand(f, expr, f->curr_token);
 		return ast_type_cast(f, token, type, expr);
 	}
 
 	case Token_auto_cast: {
 		Token token = advance_token(f);
 		Ast *expr = parse_unary_expr(f, lhs);
+		expr = parse_expect_operand(f, expr, f->curr_token);
 		return ast_auto_cast(f, token, expr);
 	}
 
@@ -4264,6 +4277,7 @@ gb_internal Ast *parse_unary_expr(AstFile *f, bool lhs) {
 			skip_possible_newline(f);
 		}
 		Ast *expr = parse_unary_expr(f, lhs);
+		expr = parse_expect_operand(f, expr, f->curr_token);
 		return ast_unary_expr(f, token, expr);
 	}
 
@@ -4272,6 +4286,7 @@ gb_internal Ast *parse_unary_expr(AstFile *f, bool lhs) {
 		Token token = advance_token(f);
 		syntax_error(token, "Unary '%.*s' operator is not supported", LIT(token.string));
 		Ast *expr = parse_unary_expr(f, lhs);
+		expr = parse_expect_operand(f, expr, f->curr_token);
 		return ast_unary_expr(f, token, expr);
 	}
 
@@ -4370,35 +4385,27 @@ gb_internal Ast *parse_binary_expr(AstFile *f, bool lhs, i32 prec_in) {
 			// NOTE(bill): This will also catch operators that are not valid "binary" operators
 			break;
 		}
-		Token prev = f->prev_token;
-		switch (op.kind) {
-		case Token_if:
-		case Token_when:
-			if (prev.pos.line < op.pos.line) {
-				// NOTE(bill): Check to see if the `if` or `when` is on the same line of the `lhs` condition
-				if (f->expr_level <= 0) {
-					goto loop_end;
-				}
-			}
-			break;
-		}
 		expect_operator(f); // NOTE(bill): error checks too
 
 		f->nesting_depth += 1;
 		f->nesting_peak = f->nesting_depth;
 
 		if (op.kind == Token_Question) {
-			Ast *cond = expr;
+			Ast *cond = parse_expect_operand(f, expr, op);
 			// Token_Question
 			Ast *x = parse_expr(f, lhs);
+			x = parse_expect_operand(f, x, f->curr_token);
 			Token token_c = expect_token(f, Token_Colon);
 			Ast *y = parse_expr(f, lhs);
+			y = parse_expect_operand(f, y, f->curr_token);
 			expr = ast_ternary_if_expr(f, x, cond, y);
 		} else if (op.kind == Token_if || op.kind == Token_when) {
-			Ast *x = expr;
+			Ast *x = parse_expect_operand(f, expr, op);
 			Ast *cond = parse_expr(f, lhs);
+			cond = parse_expect_operand(f, cond, f->curr_token);
 			Token tok_else = expect_token(f, Token_else);
 			Ast *y = parse_expr(f, lhs);
+			y = parse_expect_operand(f, y, f->curr_token);
 
 			switch (op.kind) {
 			case Token_if:
@@ -4415,6 +4422,7 @@ gb_internal Ast *parse_binary_expr(AstFile *f, bool lhs, i32 prec_in) {
 			}
 			if (op.kind == Token_or_else) {
 				// NOTE(bill): easier to handle its logic different with its own AST kind
+				expr = parse_expect_operand(f, expr, op);
 				expr = ast_or_else_expr(f, expr, op, right);
 			} else {
 				expr = ast_binary_expr(f, op, expr, right);
@@ -4428,7 +4436,6 @@ gb_internal Ast *parse_binary_expr(AstFile *f, bool lhs, i32 prec_in) {
 
 		lhs = false;
 	}
-	loop_end:;
 	f->nesting_peak = gb_max(outer_peak, chain_peak);
 	return expr;
 }
@@ -4689,6 +4696,7 @@ gb_internal Ast *parse_simple_stmt(AstFile *f, u32 flags) {
 		if ((flags&StmtAllowFlag_Label) && lhs.count == 1) {
 			bool is_partial = false;
 			bool is_reverse = false;
+			bool is_unroll  = false;
 			Token partial_token = {};
 			if (f->curr_token.kind == Token_Hash) {
 				// NOTE(bill): This is purely for error messages
@@ -4703,9 +4711,12 @@ gb_internal Ast *parse_simple_stmt(AstFile *f, u32 flags) {
 					partial_token = expect_token(f, Token_Hash);
 					expect_token(f, Token_Ident);
 					is_reverse = true;
+				} else if (name.kind == Token_Ident && name.string == "unroll") {
+					is_unroll = true;
 				}
 			}
-			switch (f->curr_token.kind) {
+			// `parse_stmt` takes `#unroll(...) for` whole, with its arguments
+			switch (is_unroll ? Token_for : f->curr_token.kind) {
 			case Token_OpenBrace: // block statement
 			case Token_if:
 			case Token_for:
@@ -4721,6 +4732,9 @@ gb_internal Ast *parse_simple_stmt(AstFile *f, u32 flags) {
 				_SET_LABEL(RangeStmt, label);
 				_SET_LABEL(SwitchStmt, label);
 				_SET_LABEL(TypeSwitchStmt, label);
+				case Ast_BadStmt:
+					// its error has been reported
+					break;
 				default:
 					syntax_error(token, "Labels can only be applied to a loop or switch statement");
 					break;
@@ -4853,6 +4867,8 @@ gb_internal ProcCallingConvention string_to_calling_convention(String const &s) 
 	if (s == "preserve/all")  return ProcCC_PreserveAll;
 
 	if (s == "vectorcall")    return ProcCC_VectorCall;
+
+	if (s == "com")           return ProcCC_COM;
 
 	if (s == "system") {
 		if (build_context.metrics.os == TargetOs_windows) {
@@ -6186,51 +6202,26 @@ gb_internal Ast *parse_unrolled_for_loop(AstFile *f, Token unroll_token) {
 		gb_unused(close);
 	}
 
-	Token for_token = expect_token(f, Token_for);
-	Ast *init = nullptr;
-	Ast *val0 = nullptr;
-	Ast *val1 = nullptr;
-	Token in_token = {};
-	Ast *expr = nullptr;
-	Ast *body = nullptr;
-
-	bool bad_stmt = false;
-
-	if (f->curr_token.kind != Token_in) {
-		Array<Ast *> idents = parse_ident_list(f, false);
-		switch (idents.count) {
-		case 1:
-			val0 = idents[0];
-			break;
-		case 2:
-			val0 = idents[0];
-			val1 = idents[1];
-			break;
-		default:
-			syntax_error(for_token, "Expected either 1 or 2 identifiers");
-			bad_stmt = true;
-			break;
-		}
-	}
-	in_token = expect_token(f, Token_in);
-
-	bool prev_allow_range = f->allow_range;
-	isize prev_level = f->expr_level;
-	f->allow_range = true;
-	f->expr_level = -1;
-	expr = parse_expr(f, false);
-	f->expr_level = prev_level;
-	f->allow_range = prev_allow_range;
-
-	if (allow_token(f, Token_do)) {
-		body = parse_do_body(f, for_token, "the for statement");
-	} else {
-		body = parse_block_stmt(f, false);
-	}
-	if (bad_stmt) {
+	if (f->curr_token.kind != Token_for) {
+		expect_token(f, Token_for);
 		return ast_bad_stmt(f, unroll_token, f->curr_token);
 	}
-	return ast_unroll_range_stmt(f, unroll_token, init, slice_from_array(args), for_token, val0, val1, in_token, expr, body);
+
+	Ast *loop = parse_for_stmt(f);
+	switch (loop->kind) {
+	case Ast_RangeStmt:
+		loop->RangeStmt.unroll_token = unroll_token;
+		loop->RangeStmt.unroll_args  = slice_from_array(args);
+		break;
+	case Ast_ForStmt:
+		if (args.count == 0) {
+			syntax_error(unroll_token, "#unroll without a count can only be applied to a 'for in' statement");
+			return ast_bad_stmt(f, unroll_token, f->prev_token);
+		}
+		loop->ForStmt.unroll_args = slice_from_array(args);
+		break;
+	}
+	return loop;
 }
 
 gb_internal Ast *parse_stmt(AstFile *f) {
@@ -6388,7 +6379,7 @@ gb_internal Ast *parse_stmt(AstFile *f) {
 			return parse_unrolled_for_loop(f, name);
 		} else if (tag == "reverse") {
 			Ast *for_stmt = parse_stmt(f);
-			if (for_stmt->kind == Ast_RangeStmt) {
+			if (for_stmt->kind == Ast_RangeStmt && for_stmt->RangeStmt.unroll_token.kind == Token_Invalid) {
 				if (for_stmt->RangeStmt.reverse) {
 					syntax_error(token, "#reverse already applied to a 'for in' statement");
 				}

@@ -55,7 +55,9 @@ _get_current_thread_id :: proc "contextless" () -> int {
 _get_processor_core_count :: proc() -> (core_count: int) {
 	cpu_set: [128]u64
 	if n, err := linux.sched_getaffinity(0, size_of(cpu_set), &cpu_set); err == nil {
-		for set in cpu_set[:n / 8] {
+		// n counts bytes in whole `long`s, so 4 on a 32-bit kernel with up to 32 CPUs. Round up, as the rest of
+		// cpu_set is still zero.
+		for set in cpu_set[:(n + 7) / 8] {
 			core_count += int(intrinsics.count_ones(set))
 		}
 	}
@@ -496,6 +498,15 @@ _process_start :: proc(desc: Process_Desc) -> (process: Process, err: Error) {
 		}
 	}
 
+	// A relative executable is relative to the current directory of this
+	// process, as on Windows. The child changes into `working_dir` before
+	// `execveat`, so give it the absolute path.
+	if desc.working_dir != "" && !strings.has_prefix(string(exe_path), "/") {
+		current_dir   := get_working_directory(temp_allocator) or_return
+		absolute_path := concatenate({current_dir, "/", string(exe_path)}, temp_allocator) or_return
+		exe_path = clone_to_cstring(absolute_path, temp_allocator) or_return
+	}
+
 	// args and environment need to be a list of cstrings
 	// that are terminated by a nil pointer.
 	cargs := make([]cstring, len(desc.command) + 1, temp_allocator) or_return
@@ -866,18 +877,49 @@ _timed_wait_on_pid :: proc(process: Process, timeout: time.Duration) -> (process
 	return _reap_terminated(process)
 }
 
+_process_handle_still_valid :: proc(p: Process) -> Error {
+	pidfd, errno := linux.pidfd_open(linux.Pid(p.pid), {})
+	if errno == .ENOSYS {
+		// pidfd_open() is unsupported, no way to check if p.pid still refers to the
+		// same process or not. Assume OK.
+		assert(p.handle == PIDFD_UNASSIGNED)
+		return nil
+	}
+	if errno != .NONE {
+		return _get_platform_error(errno)
+	}
+	defer linux.close(linux.Fd(pidfd))
+	// NOTE(zen3ger): since Linux 6.9 pidfd lives in a pseudo filesystem (pidfdfs), where
+	// the descriptor gets a unique inode number assigned, the inode can be used to check
+	// if two pidfd created from the same pid refer to the same process or not (pid reuse).
+	//
+	// ref: https://lwn.net/ml/linux-fsdevel/20240213-vfs-pidfd_fs-v1-0-f863f58cfce1@kernel.org/
+	stat: linux.Stat
+	if errno = linux.fstat(linux.Fd(pidfd), &stat); errno != .NONE {
+		return _get_platform_error(errno)
+	}
+	inode := stat.ino
+	if errno = linux.fstat(linux.Fd(p.handle), &stat); errno != .NONE {
+		return _get_platform_error(errno)
+	}
+	if inode != stat.ino {
+		return _get_platform_error(linux.Errno.ESRCH)
+	}
+	return nil
+}
+
 @(private="package")
-_process_wait :: proc(process: Process, timeout: time.Duration) -> (Process_State, Error) {
+_process_wait :: proc(process: Process, timeout: time.Duration) -> (process_state: Process_State, err: Error) {
+	process_state.pid = process.pid
+
+	_process_handle_still_valid(process) or_return
+
 	if timeout > 0 {
 		if process.handle == PIDFD_UNASSIGNED {
 			return _timed_wait_on_pid(process, timeout)
 		} else {
 			return _timed_wait_on_handle(process, timeout)
 		}
-	}
-
-	process_state: Process_State = {
-		pid = process.pid,
 	}
 
 	errno: linux.Errno
@@ -913,11 +955,15 @@ _process_close :: proc(process: Process) -> Error {
 }
 
 @(private="package")
-_process_kill :: proc(process: Process) -> Error {
+_process_kill :: proc(process: Process) -> (err: Error) {
+	_process_handle_still_valid(process) or_return
+
 	return _get_platform_error(linux.kill(linux.Pid(process.pid), .SIGKILL))
 }
 
 @(private="package")
-_process_terminate :: proc(process: Process) -> Error {
+_process_terminate :: proc(process: Process) -> (err: Error) {
+	_process_handle_still_valid(process) or_return
+
 	return _get_platform_error(linux.kill(linux.Pid(process.pid), .SIGTERM))
 }

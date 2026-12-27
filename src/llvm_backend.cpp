@@ -40,7 +40,7 @@ gb_internal String get_default_microarchitecture() {
 		// x86-64-v2: (close to Nehalem) CMPXCHG16B, LAHF-SAHF, POPCNT, SSE3, SSE4.1, SSE4.2, SSSE3
 		// x86-64-v3: (close to Haswell) AVX, AVX2, BMI1, BMI2, F16C, FMA, LZCNT, MOVBE, XSAVE
 		// x86-64-v4: AVX512F, AVX512BW, AVX512CD, AVX512DQ, AVX512VL
-		if (build_context.metrics.os == TargetOs_freestanding) {
+		if (build_context.metrics.os == TargetOs_freestanding || build_context.metrics.os == TargetOs_uefi) {
 			default_march = str_lit("x86-64");
 		} else {
 			default_march = str_lit("x86-64-v2");
@@ -2525,6 +2525,7 @@ gb_internal void lb_create_global_variable(lbModule *m, lbGlobalVariable *var) {
 		LLVMSetDLLStorageClass(g.value, LLVMDLLExportStorageClass);
 	} else if (!is_foreign) {
 		LLVM_SET_INTERNAL_WEAK_LINKAGE(g.value);
+		lb_set_separate_modules_visibility(g.value, e);
 	}
 	lb_set_linkage_from_entity_flags(m, g.value, e->flags, !is_foreign);
 	LLVMSetAlignment(g.value, alignment);
@@ -2688,12 +2689,30 @@ gb_internal lbProcedure *lb_create_cleanup_runtime(lbModule *main_module) { // C
 
 	lb_begin_procedure_body(p);
 
+	// NOTE(bill): The `@(fini)` procedures run at most once.
+	// A return from `main`, `runtime.exit`, and a manual `runtime._cleanup_runtime` call can all reach here.
+	LLVMTypeRef done_type = LLVMInt8TypeInContext(main_module->ctx);
+	LLVMValueRef done = LLVMAddGlobal(main_module->mod, done_type, "__$cleanup_runtime_done");
+	LLVMSetInitializer(done, LLVMConstNull(done_type));
+	LLVMSetLinkage(done, LLVMInternalLinkage);
+
+	LLVMValueRef was_done = LLVMBuildAtomicRMW(p->builder, LLVMAtomicRMWBinOpXchg, done, LLVMConstInt(done_type, 1, false), LLVMAtomicOrderingSequentiallyConsistent, false);
+
+	lbBlock *run_block  = lb_create_block(p, "cleanup.run");
+	lbBlock *done_block = lb_create_block(p, "cleanup.done");
+	lb_emit_if(p, {LLVMBuildIsNull(p->builder, was_done, ""), t_llvm_bool}, run_block, done_block);
+
+	lb_start_block(p, run_block);
+
 	CheckerInfo *info = main_module->gen->info;
 
 	for (Entity *e : info->fini_procedures) {
 		lbValue value = lb_find_procedure_value_from_entity(main_module, e);
 		lb_emit_call(p, value, {}, ProcInlining_none, ProcTailing_none);
 	}
+
+	lb_emit_jump(p, done_block);
+	lb_start_block(p, done_block);
 
 	lb_end_procedure_body(p);
 
@@ -2853,6 +2872,74 @@ gb_internal bool lb_is_module_empty(lbModule *m) {
 	return true;
 }
 
+// NOTE(bill): The C API writes bitcode without a module summary and a linker treats a module without one as regular LTO.
+//
+// The `embed-bitcode` pass writes the module with a ThinLTO summary into `@llvm.embedded.object`; its bytes are the file.
+// 
+// LLVM takes the pass for ELF from LLVM 17 and for COFF from LLVM 22, and stops with a fatal error for anything else.
+//
+// Mach-O and wasm keep plain bitcode and link as regular LTO.
+gb_internal bool lb_lto_bitcode_has_summary(void) {
+	if (is_arch_wasm() || build_context.metrics.os == TargetOs_darwin) {
+		return false;
+	}
+	if (string_contains_string(build_context.metrics.target_triplet, str_lit("-windows"))) {
+		return LLVM_VERSION_MAJOR >= 22;
+	}
+	return true;
+}
+
+// NOTE(bill): A linker compiles LTO bitcode for its own default CPU, plain `x86-64` on amd64 unless a procedure names one.
+//
+// Without these, `-lto` would ignore `-microarch` and `-target-features`, 
+// and LLVM cannot select code built for them, such as an SSSE3 shuffle inlined into a procedure that relies on the default `x86-64-v2`.
+gb_internal void lb_add_lto_target_attributes(lbModule *m) {
+	String cpu      = m->gen->target_cpu;
+	String features = m->gen->target_features;
+	for (LLVMValueRef fn = LLVMGetFirstFunction(m->mod); fn != nullptr; fn = LLVMGetNextFunction(fn)) {
+		if (LLVMIsDeclaration(fn)) {
+			continue;
+		}
+		if (cpu.len != 0 && LLVMGetStringAttributeAtIndex(fn, LLVMAttributeIndex_FunctionIndex, "target-cpu", 10) == nullptr) {
+			lb_add_attribute_to_proc_with_string(m, fn, str_lit("target-cpu"), cpu);
+		}
+		// A procedure with `enable_target_feature` already has these, merged into its own.
+		if (features.len != 0 && LLVMGetStringAttributeAtIndex(fn, LLVMAttributeIndex_FunctionIndex, "target-features", 15) == nullptr) {
+			lb_add_attribute_to_proc_with_string(m, fn, str_lit("target-features"), features);
+		}
+	}
+}
+
+gb_internal bool lb_write_lto_bitcode(lbModule *m, LLVMTargetMachineRef target_machine, String filepath) {
+	char const *path = cast(char const *)filepath.text;
+	lb_add_lto_target_attributes(m);
+	if (!lb_lto_bitcode_has_summary()) {
+		return LLVMWriteBitcodeToFile(m->mod, path) == 0;
+	}
+
+	LLVMPassBuilderOptionsRef pb_options = LLVMCreatePassBuilderOptions();
+	defer (LLVMDisposePassBuilderOptions(pb_options));
+	LLVMErrorRef llvm_err = LLVMRunPasses(m->mod, "embed-bitcode<thinlto;emit-summary>", target_machine, pb_options);
+	if (llvm_err != nullptr) {
+		char *llvm_error = LLVMGetErrorMessage(llvm_err);
+		gb_printf_err("LLVM Error: %s\n", llvm_error);
+		LLVMDisposeErrorMessage(llvm_error);
+		return false;
+	}
+
+	LLVMValueRef embedded = LLVMGetNamedGlobal(m->mod, "llvm.embedded.object");
+	GB_ASSERT(embedded != nullptr);
+	size_t size = 0;
+	char const *data = LLVMGetAsString(LLVMGetInitializer(embedded), &size);
+
+	gbFile f = {};
+	if (gb_file_create(&f, path) != gbFileError_None) {
+		return false;
+	}
+	defer (gb_file_close(&f));
+	return gb_file_write(&f, data, cast(isize)size);
+}
+
 struct lbLLVMEmitWorker {
 	LLVMTargetMachineRef target_machine;
 	LLVMCodeGenFileType code_gen_file_type;
@@ -2868,7 +2955,7 @@ gb_internal WORKER_TASK_PROC(lb_llvm_emit_worker_proc) {
 	auto wd = cast(lbLLVMEmitWorker *)data;
 
 	if (build_context.lto_kind != LTO_None) {
-		if (LLVMWriteBitcodeToFile(wd->m->mod, cast(char *)wd->filepath_obj.text)) {
+		if (!lb_write_lto_bitcode(wd->m, wd->target_machine, wd->filepath_obj)) {
 			gb_printf_err("Failed to write bitcode file: %.*s\n", LIT(wd->filepath_obj));
 			lb_record_worker_failure();
 			return 1;
@@ -2969,6 +3056,42 @@ struct lbLLVMModulePassWorkerData {
 	bool do_threading;
 };
 
+// NOTE(bill): With LTO, the linker optimizes each module again once it has imported from the others.
+// Like LLVM's `thinlto-pre-link`, the compile step keeps only the simplification half of its pipeline:
+// it stops before `elim-avail-extern`, rotates loops for LTO, and leaves function specialization to the linker.
+gb_internal char const *lb_lto_pre_link_passes(char const *passes) {
+	struct Edit { String from, to; };
+	Edit const edits[] = {
+		{str_lit("loop-rotate<header-duplication;no-prepare-for-lto>"), str_lit("loop-rotate<header-duplication;prepare-for-lto>")},
+		{str_lit("\nipsccp,"),                                          str_lit("\nipsccp<no-func-spec>,")},
+	};
+
+	String s = make_string_c(passes);
+	isize seam = string_index(s, str_lit("\nelim-avail-extern,"));
+	GB_ASSERT_MSG(seam >= 0, "The optimization half of the pipeline must start with `elim-avail-extern`");
+	s.len = seam+1;
+
+	gbString out = gb_string_make_reserve(temporary_allocator(), s.len + 128);
+	for (;;) {
+		isize at = s.len;
+		Edit const *edit = nullptr;
+		for (Edit const &e : edits) {
+			isize i = string_index(s, e.from);
+			if (0 <= i && i < at) {
+				at = i;
+				edit = &e;
+			}
+		}
+		out = gb_string_append_length(out, s.text, at);
+		if (edit == nullptr) {
+			break;
+		}
+		out = gb_string_append_length(out, edit->to.text, edit->to.len);
+		s = substring(s, at + edit->from.len, s.len);
+	}
+	return gb_string_appendc(out, "function(annotation-remarks),\ncanonicalize-aliases,\nname-anon-globals,\nverify\n");
+}
+
 gb_internal bool lb_run_module_passes(lbLLVMModulePassWorkerData *wd, Array<char const *> const &passes) {
 	LLVMPassBuilderOptionsRef pb_options = LLVMCreatePassBuilderOptions();
 	defer (LLVMDisposePassBuilderOptions(pb_options));
@@ -3039,6 +3162,10 @@ gb_internal WORKER_TASK_PROC(lb_llvm_module_pass_worker_proc) {
 
 	#include "llvm_backend_passes.cpp"
 
+	if (build_context.lto_kind != LTO_None && build_context.optimization_level >= OptimizationLevel_Size) {
+		passes[passes.count-1] = lb_lto_pre_link_passes(passes[passes.count-1]);
+	}
+
 	// asan - Linux, Darwin, Windows
 	// msan - linux
 	// tsan - Linux, Darwin
@@ -3051,7 +3178,11 @@ gb_internal WORKER_TASK_PROC(lb_llvm_module_pass_worker_proc) {
 	// by the linker's sanitizer pass.
 	if (build_context.lto_kind == LTO_None) {
 		if (build_context.sanitizer_flags & SanitizerFlag_Address) {
+#if LLVM_VERSION_MAJOR >= 21
+			array_add(&sanitizers, "asan<use-after-scope>");
+#else
 			array_add(&sanitizers, "asan");
+#endif
 		}
 		if (build_context.sanitizer_flags & SanitizerFlag_Memory) {
 			array_add(&sanitizers, "msan");
@@ -3096,6 +3227,73 @@ gb_internal WORKER_TASK_PROC(lb_llvm_module_pass_worker_proc) {
 
 
 
+gb_internal i32 lb_module_kind_order(lbModule *m) {
+	lbGenerator *gen = m->gen;
+	if (m == &gen->default_module) {
+		return 0;
+	}
+	if (m == gen->equal_module) {
+		return 1;
+	}
+	for (lbModule *t : gen->type_info_modules) {
+		if (t == m) {
+			return 2;
+		}
+	}
+	return 3;
+}
+
+// NOTE(bill): a total order of the modules which never looks at timing or an address (the keys of `gen->modules`).
+gb_internal int lb_module_cmp(lbModule *x, lbModule *y) {
+	if (x == y) {
+		return 0;
+	}
+	int cmp = gb_strcmp(x->module_name, y->module_name);
+	if (cmp) {
+		return cmp;
+	}
+	
+	cmp = string_compare(x->pkg ? x->pkg->fullpath : String{}, y->pkg ? y->pkg->fullpath : String{});
+	if (cmp) {
+		return cmp;
+	}
+	
+	cmp = string_compare(x->file ? x->file->fullpath : String{}, y->file ? y->file->fullpath : String{});
+	if (cmp) {
+		return cmp;
+	}
+	
+	cmp = i32_cmp(x->split_part, y->split_part);
+	if (cmp) {
+		return cmp;
+	}
+	
+	cmp = i32_cmp(x->polymorphic_module == x, y->polymorphic_module == y);
+	if (cmp) {
+		return cmp;
+	}
+	
+	cmp = i32_cmp(x->is_debug_types_module, y->is_debug_types_module);
+	if (cmp) {
+		return cmp;
+	}
+	
+	cmp = i32_cmp(lb_module_kind_order(x), lb_module_kind_order(y));
+	GB_ASSERT_MSG(cmp != 0, "Two modules cannot be told apart: %s", x->module_name);
+	return cmp;
+}
+
+gb_internal Array<lbModule *> lb_modules_in_order(lbGenerator *gen, gbAllocator allocator) {
+	auto modules = array_make<lbModule *>(allocator, 0, gen->modules.count);
+	for (auto const &entry : gen->modules) {
+		array_add(&modules, entry.value);
+	}
+	array_sort(modules, [](void const *a, void const *b) -> int {
+		return lb_module_cmp(*cast(lbModule **)a, *cast(lbModule **)b);
+	});
+	return modules;
+}
+
 gb_internal Array<lbModule *> lb_modules_by_cost(lbGenerator *gen) {
 	auto modules = array_make<lbModule *>(temporary_allocator(), 0, gen->modules.count);
 	for (auto const &entry : gen->modules) {
@@ -3107,7 +3305,7 @@ gb_internal Array<lbModule *> lb_modules_by_cost(lbGenerator *gen) {
 		if (x->estimated_cost != y->estimated_cost) {
 			return x->estimated_cost > y->estimated_cost ? -1 : +1;
 		}
-		return gb_strcmp(x->module_name, y->module_name);
+		return lb_module_cmp(x, y);
 	});
 	return modules;
 }
@@ -3258,7 +3456,7 @@ gb_internal String lb_filepath_ll_for_module(lbModule *m) {
 	);
 
 	GB_ASSERT(m->module_name != nullptr);
-	String s = make_string_c(m->module_name);
+	String s = m->file_stem;
 	String prefix = str_lit("odin_package-");
 	if (string_starts_with(s, prefix)) {
 		s.text += prefix.len;
@@ -3300,7 +3498,7 @@ gb_internal String lb_filepath_obj_for_module(lbModule *m) {
 
 	if (USE_SEPARATE_MODULES) {
 		GB_ASSERT(m->module_name != nullptr);
-		String s = make_string_c(m->module_name);
+		String s = m->file_stem;
 		String prefix = str_lit("odin_package");
 		if (string_starts_with(s, prefix)) {
 			s.text += prefix.len;
@@ -3315,12 +3513,7 @@ gb_internal String lb_filepath_obj_for_module(lbModule *m) {
 		}
 		path = gb_string_append_length(path, name.text, name.len);
 	}
-
-	if (use_temporary_directory) {
-		// NOTE(bill): this must be suffixed to ensure it is not conflicting with anything else in the temporary directory
-		path = gb_string_append_fmt(path, "-%p", m);
-	}
-
+	
 	String ext = {};
 
 	if (build_context.lto_kind != LTO_None) {
@@ -3371,9 +3564,13 @@ gb_internal bool lb_llvm_object_generation(lbGenerator *gen, bool do_threading) 
 	char *llvm_error = nullptr;
 	defer (LLVMDisposeMessage(llvm_error));
 
+	// NOTE(bill): the linker takes the objects in this order, and it decides the layout of the executable,
+	// so it is a total order of the modules and never the order of `gen->modules` (whose keys are addresses)
+	auto modules = lb_modules_in_order(gen, heap_allocator());
+	defer (array_free(&modules));
+
 	if (do_threading) {
-		for (auto const &entry : gen->modules) {
-			lbModule *m = entry.value;
+		for (lbModule *m : modules) {
 			if (lb_is_module_empty(m)) {
 				continue;
 			}
@@ -3394,8 +3591,7 @@ gb_internal bool lb_llvm_object_generation(lbGenerator *gen, bool do_threading) 
 		thread_pool_wait(&global_thread_pool);
 		lb_exit_if_worker_failed();
 	} else {
-		for (auto const &entry : gen->modules) {
-			lbModule *m = entry.value;
+		for (lbModule *m : modules) {
 			if (lb_is_module_empty(m)) {
 				continue;
 			}
@@ -3410,7 +3606,7 @@ gb_internal bool lb_llvm_object_generation(lbGenerator *gen, bool do_threading) 
 			TIME_SECTION_WITH_LEN(section_name, gb_string_length(section_name));
 
 			if (build_context.lto_kind != LTO_None) {
-				if (LLVMWriteBitcodeToFile(m->mod, cast(char *)filepath_obj.text)) {
+				if (!lb_write_lto_bitcode(m, m->target_machine, filepath_obj)) {
 					gb_printf_err("Failed to write bitcode file: %.*s\n", LIT(filepath_obj));
 					exit_with_errors();
 					return false;
@@ -3447,8 +3643,12 @@ gb_internal lbProcedure *lb_create_main_procedure(lbModule *m, lbProcedure *star
 
 	bool has_args = false;
 	bool is_dll_main = false;
+	bool is_uefi = build_context.metrics.os == TargetOs_uefi;
 	String name = str_lit("main");
-	if (build_context.metrics.os == TargetOs_windows && build_context.build_mode == BuildMode_DynamicLibrary) {
+	Type *t_result = t_i32;
+	if (is_uefi) {
+		name = str_lit("__$uefi_main");
+	} else if (build_context.metrics.os == TargetOs_windows && build_context.build_mode == BuildMode_DynamicLibrary) {
 		is_dll_main = true;
 		name = str_lit("DllMain");
 		slice_init(&params->Tuple.variables, permanent_allocator(), 3);
@@ -3475,12 +3675,17 @@ gb_internal lbProcedure *lb_create_main_procedure(lbModule *m, lbProcedure *star
 		params->Tuple.variables[1] = alloc_entity_param(nullptr, make_token_ident("argv"), t_argv, false, true);
 	}
 
-	slice_init(&results->Tuple.variables, permanent_allocator(), 1);
-	results->Tuple.variables[0] = alloc_entity_param(nullptr, blank_token, t_i32, false, true);
+	Type *proc_type = nullptr;
+	if (is_uefi) {
+		proc_type = alloc_type_proc(nullptr, nullptr, 0, nullptr, 0, false, ProcCC_Contextless);
+	} else {
+		slice_init(&results->Tuple.variables, permanent_allocator(), 1);
+		results->Tuple.variables[0] = alloc_entity_param(nullptr, blank_token, t_result, false, true);
 
-	Type *proc_type = alloc_type_proc(nullptr,
-		params, params->Tuple.variables.count,
-		results, results->Tuple.variables.count, false, ProcCC_CDecl);
+		proc_type = alloc_type_proc(nullptr,
+			params, params->Tuple.variables.count,
+			results, results->Tuple.variables.count, false, ProcCC_CDecl);
+	}
 
 
 	lbProcedure *p = lb_create_dummy_procedure(m, name, proc_type);
@@ -3560,21 +3765,34 @@ gb_internal lbProcedure *lb_create_main_procedure(lbModule *m, lbProcedure *star
 		args[0] = lb_addr_load(p, all_tests_slice);
 		lbValue result = lb_emit_call(p, runner, args);
 
-		lbValue exit_runner = {};
-		{
-			AstPackage *pkg = get_runtime_package(m->info);
+		// NOTE: When linked against the CRT, return the status so that the CRT calls `exit`, which runs the
+		// `atexit` handlers (e.g. the sanitizer runtimes' finalisers) that `runtime.exit` may skip
+		bool return_status = !build_context.no_crt && !is_dll_main && !is_arch_wasm() &&
+		                     build_context.metrics.os != TargetOs_freestanding;
+		if (return_status) {
+			// NOTE(bill): Unlike `runtime.exit`, a return does not run the `@(fini)` procedures.
+			lbValue cleanup_runtime_value = {cleanup_runtime->value, cleanup_runtime->type};
+			lb_emit_call(p, cleanup_runtime_value, {}, ProcInlining_none, ProcTailing_none);
 
-			String name = str_lit("exit");
-			Entity *e = scope_lookup_current(pkg->scope, string_interner_insert(name));
-			if (e == nullptr) {
-				compiler_error("Could not find type declaration for '%.*s.%.*s'\n", LIT(pkg->name), LIT(name));
+			lbValue status = lb_emit_select(p, result, lb_const_int(m, t_i32, 0), lb_const_int(m, t_i32, 1));
+			LLVMBuildRet(p->builder, status.value);
+		} else {
+			lbValue exit_runner = {};
+			{
+				AstPackage *pkg = get_runtime_package(m->info);
+
+				String name = str_lit("exit");
+				Entity *e = scope_lookup_current(pkg->scope, string_interner_insert(name));
+				if (e == nullptr) {
+					compiler_error("Could not find type declaration for '%.*s.%.*s'\n", LIT(pkg->name), LIT(name));
+				}
+				exit_runner = lb_find_value_from_entity(m, e);
 			}
-			exit_runner = lb_find_value_from_entity(m, e);
-		}
 
-		auto exit_args = array_make<lbValue>(temporary_allocator(), 1);
-		exit_args[0] = lb_emit_select(p, result, lb_const_int(m, t_int, 0), lb_const_int(m, t_int, 1));
-		lb_emit_call(p, exit_runner, exit_args, ProcInlining_none, ProcTailing_none);
+			auto exit_args = array_make<lbValue>(temporary_allocator(), 1);
+			exit_args[0] = lb_emit_select(p, result, lb_const_int(m, t_int, 0), lb_const_int(m, t_int, 1));
+			lb_emit_call(p, exit_runner, exit_args, ProcInlining_none, ProcTailing_none);
+		}
 	} else {
 		if (m->info->entry_point != nullptr) {
 			lbValue entry_point = lb_find_procedure_value_from_entity(m, m->info->entry_point);
@@ -3586,17 +3804,17 @@ gb_internal lbProcedure *lb_create_main_procedure(lbModule *m, lbProcedure *star
 			lb_emit_call(p, cleanup_runtime_value, {}, ProcInlining_none, ProcTailing_none);
 		}
 
-		if (is_dll_main) {
-			LLVMBuildRet(p->builder, LLVMConstInt(lb_type(m, t_i32), 1, false));
+		if (is_uefi) {
+			LLVMBuildRetVoid(p->builder);
 		} else {
-			LLVMBuildRet(p->builder, LLVMConstInt(lb_type(m, t_i32), 0, false));
+			LLVMBuildRet(p->builder, LLVMConstInt(lb_type(m, t_result), is_dll_main, false));
 		}
 	}
 
 	lb_end_procedure_body(p);
 
 
-	LLVMSetLinkage(p->value, LLVMExternalLinkage);
+	LLVMSetLinkage(p->value, is_uefi ? LLVMInternalLinkage : LLVMExternalLinkage);
 	if (is_arch_wasm()) {
 		lb_set_wasm_export_attributes(p->value, p->name);
 	}
@@ -3605,6 +3823,35 @@ gb_internal lbProcedure *lb_create_main_procedure(lbModule *m, lbProcedure *star
 	lb_verify_function(m, p);
 
 	lb_run_function_pass_manager(default_function_pass_manager, p, lbFunctionPassManager_default);
+
+	if (is_uefi) {
+		Type *efi_params  = alloc_type_tuple();
+		Type *efi_results = alloc_type_tuple();
+		slice_init(&efi_params->Tuple.variables, permanent_allocator(), 2);
+		efi_params->Tuple.variables[0] = alloc_entity_param(nullptr, make_token_ident("image"),        t_rawptr, false, true);
+		efi_params->Tuple.variables[1] = alloc_entity_param(nullptr, make_token_ident("system_table"), t_rawptr, false, true);
+		slice_init(&efi_results->Tuple.variables, permanent_allocator(), 1);
+		efi_results->Tuple.variables[0] = alloc_entity_param(nullptr, blank_token, t_uint, false, true);
+
+		Type *efi_type = alloc_type_proc(nullptr, efi_params, 2, efi_results, 1, false, ProcCC_CDecl);
+		lbProcedure *efi = lb_create_dummy_procedure(m, str_lit("efi_main"), efi_type);
+		efi->is_startup = true;
+
+		lb_begin_procedure_body(efi);
+		auto setup_args = array_make<lbValue>(temporary_allocator(), 2);
+		setup_args[0] = {LLVMGetParam(efi->value, 0), t_rawptr};
+		setup_args[1] = {LLVMGetParam(efi->value, 1), t_rawptr};
+		lb_emit_runtime_call(efi, "_uefi_setup", setup_args);
+		auto stack_args = array_make<lbValue>(temporary_allocator(), 1);
+		stack_args[0] = {p->value, proc_type};
+		lb_emit_runtime_call(efi, "_uefi_call_on_own_stack", stack_args);
+		LLVMBuildRet(efi->builder, LLVMConstInt(lb_type(m, t_uint), 0, false));
+		lb_end_procedure_body(efi);
+
+		LLVMSetLinkage(efi->value, LLVMExternalLinkage);
+		lb_verify_function(m, efi);
+		lb_run_function_pass_manager(default_function_pass_manager, efi, lbFunctionPassManager_default);
+	}
 	return p;
 }
 
@@ -3897,6 +4144,7 @@ gb_internal bool lb_generate_code(lbGenerator *gen) {
 	}
 
 	String llvm_cpu = get_final_microarchitecture();
+	gen->target_cpu = copy_string(permanent_allocator(), llvm_cpu);
 	gen->tune_cpu = get_tune_microarchitecture();
 
 	gbString llvm_features = gb_string_make(temporary_allocator(), "");
@@ -4081,6 +4329,7 @@ gb_internal bool lb_generate_code(lbGenerator *gen) {
 			value.type = alloc_type_pointer(t);
 
 			lb_global_type_info_data_entity = alloc_entity_variable(nullptr, make_token_ident(LB_TYPE_INFO_DATA_NAME), t, EntityState_Resolved);
+			lb_set_separate_modules_visibility(g, lb_global_type_info_data_entity);
 			lb_add_entity(m, lb_global_type_info_data_entity, value);
 
 		}
@@ -4219,6 +4468,7 @@ gb_internal bool lb_generate_code(lbGenerator *gen) {
 					    link_name == "WinMain"        ||
 					    link_name == "wWinMain"       ||
 					    link_name == "mainCRTStartup" ||
+					    link_name == "efi_main"       ||
 					    link_name == "_start") {
 						already_has_entry_point = true;
 					}
@@ -4331,6 +4581,9 @@ gb_internal bool lb_generate_code(lbGenerator *gen) {
 	if (build_context.ODIN_DEBUG) {
 		for (auto const &entry : builtin_pkg->scope->elements) {
 			Entity *e = entry.value;
+			if (e == nullptr || (e->flags & EntityFlag_Used) == 0) {
+				continue;
+			}
 			lb_add_debug_info_for_global_constant_from_entity(gen, e);
 		}
 	}

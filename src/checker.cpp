@@ -337,7 +337,6 @@ gb_internal void add_scope(CheckerContext *c, Ast *node, Scope *scope) {
 	case Ast_IfStmt:          node->IfStmt.scope          = scope; break;
 	case Ast_ForStmt:         node->ForStmt.scope         = scope; break;
 	case Ast_RangeStmt:       node->RangeStmt.scope       = scope; break;
-	case Ast_UnrollRangeStmt: node->UnrollRangeStmt.scope = scope; break;
 	case Ast_CaseClause:      node->CaseClause.scope      = scope; break;
 	case Ast_SwitchStmt:      node->SwitchStmt.scope      = scope; break;
 	case Ast_TypeSwitchStmt:  node->TypeSwitchStmt.scope  = scope; break;
@@ -359,7 +358,6 @@ gb_internal Scope *scope_of_node(Ast *node) {
 	case Ast_IfStmt:          return node->IfStmt.scope;
 	case Ast_ForStmt:         return node->ForStmt.scope;
 	case Ast_RangeStmt:       return node->RangeStmt.scope;
-	case Ast_UnrollRangeStmt: return node->UnrollRangeStmt.scope;
 	case Ast_CaseClause:      return node->CaseClause.scope;
 	case Ast_SwitchStmt:      return node->SwitchStmt.scope;
 	case Ast_TypeSwitchStmt:  return node->TypeSwitchStmt.scope;
@@ -477,7 +475,8 @@ gb_internal void scope_lookup_parent(Scope *scope, InternedString name, Scope **
 				return;
 			}
 
-			if (s->flags&ScopeFlag_Proc) {
+			if ((s->flags&(ScopeFlag_Proc|ScopeFlag_ProcSignature)) == ScopeFlag_Proc) {
+				// NOTE(bill): a signature is a type and is part of the enclosing scope, only the body is a boundary
 				gone_thru_proc = true;
 			}
 			if (s->flags&ScopeFlag_Pkg) {
@@ -635,10 +634,7 @@ gb_internal u64 check_feature_flags(Entity *e) {
 	if (e == nullptr) {
 		return 0;
 	}
-	AstFile *file = nullptr;
-	if (e->file == nullptr) {
-		file = e->file;
-	}
+	AstFile *file = e->file;
 	if (file == nullptr) {
 		if (e->decl_info && e->decl_info->decl_node) {
 			file = e->decl_info->decl_node->file();
@@ -1099,6 +1095,9 @@ gb_internal void add_declaration_dependency(CheckerContext *c, Entity *e) {
 		// ignore the dependencies if it has been `@(disabled=true)`
 		return;
 	}
+	if (c->in_type_only_operand && (e->kind == Entity_Procedure || e->kind == Entity_Variable)) {
+		return;
+	}
 	if (e->decl_info == nullptr && e->scope != nullptr && (e->scope->flags & (ScopeFlag_File|ScopeFlag_Pkg|ScopeFlag_Global)) == 0) {
 		// NOTE(bill): local variables, constants, or labels (most of what are used) has no declaration and thus depends on nothing
 		switch (e->kind) {
@@ -1322,6 +1321,7 @@ gb_internal void init_universal(void) {
 			{"JS",           TargetOs_js},
 			{"Orca",         TargetOs_orca},
 			{"N64",          TargetOs_n64},
+			{"UEFI",         TargetOs_uefi},
 			{"Freestanding", TargetOs_freestanding},
 		};
 
@@ -1463,6 +1463,18 @@ gb_internal void init_universal(void) {
 	}
 
 	{
+		GlobalEnumValue values[OdinUnrollTail_COUNT] = {
+			{OdinUnrollTail_strings[OdinUnrollTail_Loop],     OdinUnrollTail_Loop},
+			{OdinUnrollTail_strings[OdinUnrollTail_Unrolled], OdinUnrollTail_Unrolled},
+			{OdinUnrollTail_strings[OdinUnrollTail_None],     OdinUnrollTail_None},
+		};
+
+		add_global_enum_type(str_lit("Unroll_Tail"), values, gb_count_of(values), &t_unroll_tail);
+		GB_ASSERT(t_unroll_tail->kind == Type_Named);
+		scope_insert(intrinsics_pkg->scope, t_unroll_tail->Named.type_name);
+	}
+
+	{
 		GlobalEnumValue values[ProcCC_MAX] = {
 			{"Invalid",       ProcCC_Invalid},
 			{"Odin",          ProcCC_Odin},
@@ -1484,6 +1496,8 @@ gb_internal void init_universal(void) {
 			{"PreserveAll",   ProcCC_PreserveAll},
 
 			{"Vector_Call",   ProcCC_VectorCall},
+
+			{"COM",           ProcCC_COM},
 		};
 
 		auto fields = add_global_enum_type(str_lit("Odin_Calling_Convention"), values, gb_count_of(values), &t_odin_calling_convention, t_u8);
@@ -3571,6 +3585,11 @@ gb_internal void generate_minimum_dependency_set(Checker *c, Entity *start) {
 
 	FORCE_ADD_RUNTIME_ENTITIES(build_context.command_kind == Command_test && build_context.metrics.os == TargetOs_wasi,
 		str_lit("_wasi_setup_args"),
+	);
+
+	FORCE_ADD_RUNTIME_ENTITIES(build_context.command_kind == Command_test && build_context.metrics.os == TargetOs_uefi,
+		str_lit("_uefi_setup"),
+		str_lit("_uefi_call_on_own_stack"),
 	);
 
 	FORCE_ADD_RUNTIME_ENTITIES((build_context.no_crt && !is_arch_wasm()),

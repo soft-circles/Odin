@@ -3147,10 +3147,10 @@ gb_internal lbValue lb_emit_conv(lbProcedure *p, lbValue value, Type *t) {
 	}
 
 	// []byte/[]u8 <-> string
-	if (is_type_u8_slice(src) && is_type_string(dst)) {
+	if (is_type_u8_slice(src) && are_types_identical(dst, t_string)) {
 		return lb_emit_transmute(p, value, t);
 	}
-	if (is_type_string(src) && is_type_u8_slice(dst)) {
+	if (are_types_identical(src, t_string) && is_type_u8_slice(dst)) {
 		return lb_emit_transmute(p, value, t);
 	}
 
@@ -6741,7 +6741,7 @@ gb_internal lbAddr lb_build_addr_compound_lit(lbProcedure *p, Ast *expr) {
 				lbValue count = {};
 				count.type = t_int;
 
-				unsigned len_index = lb_convert_struct_index(p->module, type, 1);
+				unsigned len_index = lb_convert_struct_index(p->module, bt, 1);
 				if (lb_is_const(slice)) {
 					unsigned indices[1] = {len_index};
 					count.value = llvm_const_extract_value(p->module, slice.value, indices, gb_count_of(indices));

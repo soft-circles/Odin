@@ -35,7 +35,7 @@ when ODIN_BUILD_MODE == .Dynamic {
 } else when !ODIN_TEST && !ODIN_NO_ENTRY_POINT {
 	when ODIN_NO_CRT {
 		@(link_name="mainCRTStartup", linkage="strong", require)
-		mainCRTStartup :: proc "system" () -> i32 {
+		mainCRTStartup :: proc "system" () -> ! {
 			_windows_setup_args()
 			context = default_context()
 			when !ODIN_BEDROCK { #force_no_inline _startup_runtime() }
@@ -46,7 +46,9 @@ when ODIN_BUILD_MODE == .Dynamic {
 			intrinsics.__entry_point()
 			when !ODIN_BEDROCK       { #force_no_inline _cleanup_runtime() }
 			when ODIN_CODEPAGE_MAGIC { SetConsoleOutputCP(old_console_codepage) }
-			return 0
+			_windows_delete_args()
+			// NOTE(bill): A return from the entry point ends only this thread, not the process.
+			_exit(0)
 		}
 	} else {
 		@(link_name="wmain", linkage="strong", require)

@@ -434,7 +434,7 @@ gb_internal lbProcedure *lb_create_procedure(lbModule *m, Entity *entity, bool i
 		break;
 	}
 
-	lb_add_tune_cpu_to_proc(m, p->value);
+	lb_add_target_attributes_to_proc(m, p->value);
 	if (pt->Proc.enable_target_feature.len != 0) {
 		lb_add_target_features_to_proc(m, p->value, pt->Proc.enable_target_feature);
 	}
@@ -451,7 +451,9 @@ gb_internal lbProcedure *lb_create_procedure(lbModule *m, Entity *entity, bool i
 		lb_set_wasm_export_attributes(p->value, p->name);
 	} else if (!p->is_foreign) {
 		if (USE_SEPARATE_MODULES) {
+			// NOTE(bill): Another module's declaration gets the same visibility as the definition
 			LLVMSetLinkage(p->value, LLVMExternalLinkage);
+			lb_set_separate_modules_visibility(p->value, entity);
 		} else {
 			LLVMSetLinkage(p->value, LLVMInternalLinkage);
 
@@ -480,13 +482,9 @@ gb_internal lbProcedure *lb_create_procedure(lbModule *m, Entity *entity, bool i
 		LLVMSetSection(p->value, alloc_cstring(permanent_allocator(), entity->Procedure.link_section));
 	}
 
-	// NOTE(bill): offset==0 is the return value
-	isize offset = 1;
 	lbFunctionType *ft = p->abi_function_type;
 	GB_ASSERT(ft != nullptr);
 	if (ft->ret.kind == lbArg_Indirect) {
-		// return by pointer prepends an sret param
-		offset = 2;
 		if (is_calling_convention_odin(ft->calling_convention) && pt->Proc.results != nullptr) {
 			Type *rt = pt->Proc.results;
 			if (ft->multiple_return_original_type == nullptr) {
@@ -494,7 +492,7 @@ gb_internal lbProcedure *lb_create_procedure(lbModule *m, Entity *entity, bool i
 			} else {
 				rt = rt->Tuple.variables[rt->Tuple.variables.count-1]->type;
 			}
-			lb_add_proc_attribute_at_index(p, 1, "align", cast(u64)type_align_of(rt));
+			lb_add_proc_attribute_at_index(p, lb_function_type_return_ptr_index(ft)+1, "align", cast(u64)type_align_of(rt));
 		}
 	}
 
@@ -523,21 +521,24 @@ gb_internal lbProcedure *lb_create_procedure(lbModule *m, Entity *entity, bool i
 				parameter_index += 1;
 			}
 
+			// NOTE(bill): attribute index 0 is the return value
+			isize index = lb_function_type_arg_param_index(ft, cast(unsigned)parameter_index)+1;
+
 			// NOTE(bill): Slice-like ones are handled by `lb_generate_no_alias_split`
 			if (e->flags&EntityFlag_NoAlias && is_type_internally_pointer_like(e->type)) {
-				lb_add_proc_attribute_at_index(p, offset+parameter_index, "noalias");
+				lb_add_proc_attribute_at_index(p, index, "noalias");
 			} else if (arg->kind == lbArg_Indirect && !arg->is_byval && is_odin_cc &&
 			           !build_context.internal_by_reference && type_size_of(e->type) > 16) {
 				// NOTE(bill): The caller copies such an argument whenever something could write it during the call.
 				// Stores elsewhere then never force a reload through it, e.g. of a by-value `#soa[]`'s column pointers.
-				lb_add_proc_attribute_at_index(p, offset+parameter_index, "noalias");
+				lb_add_proc_attribute_at_index(p, index, "noalias");
 			}
 			if (arg->kind == lbArg_Indirect && !arg->is_byval && is_odin_cc) {
-				lb_add_proc_attribute_at_index(p, offset+parameter_index, "align", cast(u64)type_align_of(e->type));
+				lb_add_proc_attribute_at_index(p, index, "align", cast(u64)type_align_of(e->type));
 			}
 			if (e->flags&EntityFlag_NoCapture) {
 				if (is_type_internally_pointer_like(e->type)) {
-					lb_add_nocapture_proc_attribute_at_index(p, offset+parameter_index);
+					lb_add_nocapture_proc_attribute_at_index(p, index);
 				}
 			}
 			parameter_index += lb_arg_value_param_count(arg);
@@ -650,7 +651,7 @@ gb_internal lbProcedure *lb_create_dummy_procedure(lbModule *m, String link_name
 	LLVMTypeRef func_type = lb_get_procedure_raw_type(m, p->type);
 
 	p->value = LLVMAddFunction(m->mod, c_link_name, func_type);
-	lb_add_tune_cpu_to_proc(m, p->value);
+	lb_add_target_attributes_to_proc(m, p->value);
 
 	Type *pt = p->type;
 	LLVMSetFunctionCallConv(p->value, lb_calling_convention_kind(pt->Proc.calling_convention));
@@ -847,12 +848,8 @@ gb_internal void lb_begin_procedure_body(lbProcedure *p) {
 	{
 		lbFunctionType *ft = p->abi_function_type;
 
-		unsigned param_offset = 0;
-
 		lbValue return_ptr_value = {};
 		if (ft->ret.kind == lbArg_Indirect) {
-			// NOTE(bill): this must be parameter 0
-
 			String name = str_lit("agg.result");
 			if (ft->multiple_return_original_type &&
 			    p->type->Proc.has_named_results) {
@@ -874,14 +871,12 @@ gb_internal void lb_begin_procedure_body(lbProcedure *p) {
 			Entity *e = alloc_entity_param(nullptr, make_token_ident(name), ptr_type, false, false);
 			e->flags |= EntityFlag_NoAlias;
 
-			return_ptr_value.value = LLVMGetParam(p->value, 0);
+			return_ptr_value.value = LLVMGetParam(p->value, lb_function_type_return_ptr_index(ft));
 			LLVMSetValueName2(return_ptr_value.value, cast(char const *)name.text, name.len);
 			return_ptr_value.type = ptr_type;
 			p->return_ptr = lb_addr(return_ptr_value);
 
 			lb_add_entity(p->module, e, return_ptr_value);
-
-			param_offset += 1;
 		}
 
 		if (p->type->Proc.params != nullptr) {
@@ -925,7 +920,7 @@ gb_internal void lb_begin_procedure_body(lbProcedure *p) {
 				} else if (arg_type->kind == lbArg_Direct) {
 					if (e->token.string.len != 0 && !is_blank_ident(e->token.string)) {
 						LLVMTypeRef   param_type     = lb_type(p->module, e->type);
-						LLVMValueRef *params         = &p->raw_input_parameters[param_offset+llvm_param_index];
+						LLVMValueRef *params         = &p->raw_input_parameters[lb_function_type_arg_param_index(ft, llvm_param_index)];
 						LLVMValueRef  original_value = params[0];
 						if (arg_type->expand) {
 							// the struct put back together from its elements, which are the parameters
@@ -969,7 +964,7 @@ gb_internal void lb_begin_procedure_body(lbProcedure *p) {
 						}
 
 						lbValue ptr = {};
-						ptr.value = LLVMGetParam(p->value, param_offset+llvm_param_index);
+						ptr.value = LLVMGetParam(p->value, lb_function_type_arg_param_index(ft, llvm_param_index));
 						ptr.type = alloc_type_pointer(e->type);
 						LLVMValueRef incoming_ptr = ptr.value;
 
@@ -1298,18 +1293,16 @@ gb_internal bool lb_is_result_slot_param(lbProcedure *p, LLVMValueRef v) {
 		return false;
 	}
 	lbFunctionType *ft = p->abi_function_type;
-	bool return_by_pointer = ft->ret.kind == lbArg_Indirect;
-	if (return_by_pointer && v == LLVMGetParam(p->value, 0)) {
+	if (ft->ret.kind == lbArg_Indirect && v == LLVMGetParam(p->value, lb_function_type_return_ptr_index(ft))) {
 		return true;
 	}
 	if (ft->multiple_return_original_type == nullptr) {
 		return false;
 	}
 
-	isize param_offset = return_by_pointer ? 1 : 0;
-	param_offset += lb_function_type_split_results_index(ft);
+	isize split_index = lb_function_type_split_results_index(ft);
 	for (isize i = 0; i+1 < p->type->Proc.result_count; i++) {
-		if (v == LLVMGetParam(p->value, cast(unsigned)(param_offset+i))) {
+		if (v == LLVMGetParam(p->value, lb_function_type_arg_param_index(ft, cast(unsigned)(split_index+i)))) {
 			return true;
 		}
 	}
@@ -2398,6 +2391,16 @@ gb_internal lbValue lb_emit_call_internal(lbProcedure *p, lbValue value, lbValue
 
 		lbFunctionType *ft = map_must_get(&p->module->function_type_map, base_type(value.type));
 
+		unsigned return_ptr_index = 0;
+		if (return_ptr.value != nullptr) {
+			return_ptr_index = lb_function_type_return_ptr_index(ft);
+			if (return_ptr_index != 0) {
+				// NOTE(bill): the hidden return pointer comes after the first argument, see `lb_com_method_return`
+				GB_ASSERT(return_ptr_index == 1 && processed_args.count > 0);
+				gb_swap(LLVMValueRef, args[0], args[1]);
+			}
+		}
+
 		// O64 passes aggregate C varargs like fixed aggregates: packed into
 		// 8-byte slots, left-justified (`inreg`) in a big-endian partial slot.
 		isize const arg_base = return_ptr.value != nullptr ? 1 : 0;
@@ -2461,16 +2464,14 @@ gb_internal lbValue lb_emit_call_internal(lbProcedure *p, lbValue value, lbValue
 		bool is_odin_cc = is_calling_convention_odin(proc_type->Proc.calling_convention);
 		u64  uncaptured = 0; // the argument positions the callee never keeps a pointer to
 
-		LLVMAttributeIndex param_offset = LLVMAttributeIndex_FirstArgIndex;
 		if (return_ptr.value != nullptr) {
-			param_offset += 1;
-
-			LLVMAddCallSiteAttribute(ret, 1, lb_create_enum_attribute_with_type(p->module->ctx, "sret", LLVMTypeOf(args[0])));
+			LLVMAttributeIndex index = LLVMAttributeIndex_FirstArgIndex + return_ptr_index;
+			LLVMAddCallSiteAttribute(ret, index, lb_create_enum_attribute_with_type(p->module->ctx, "sret", LLVMTypeOf(args[return_ptr_index])));
 
 			// NOTE(bill): An Odin callee sees its result slot only as its own local.
 			// No valid pointer to the slot outlives the call.
 			if (is_odin_cc) {
-				uncaptured |= 1;
+				uncaptured |= 1ull<<return_ptr_index;
 			}
 		} else if (ft->ret.kind == lbArg_Direct && ft->ret.attribute != nullptr) {
 			LLVMAddCallSiteAttribute(ret, LLVMAttributeIndex_ReturnIndex, ft->ret.attribute);
@@ -2483,18 +2484,20 @@ gb_internal lbValue lb_emit_call_internal(lbProcedure *p, lbValue value, lbValue
 			}
 		}
 
+		unsigned arg_index = 0; // the arguments' LLVM parameter
 		for_array(i, ft->args) {
 			// lbArg_Ignore args are not present in the call arguments, so they must not
-			// advance param_offset (mirrors lb_add_function_type_attributes)
+			// advance arg_index (mirrors lb_add_function_type_attributes)
 			if (ft->args[i].kind == lbArg_Ignore) {
 				continue;
 			}
 			if (ft->args[i].pad_type != nullptr) {
 				if (ft->args[i].pad_in_reg) {
-					LLVMAddCallSiteAttribute(ret, param_offset, lb_create_enum_attribute(p->module->ctx, "inreg"));
+					LLVMAddCallSiteAttribute(ret, LLVMAttributeIndex_FirstArgIndex + lb_function_type_arg_param_index(ft, arg_index), lb_create_enum_attribute(p->module->ctx, "inreg"));
 				}
-				param_offset += 1;
+				arg_index += 1;
 			}
+			LLVMAttributeIndex param_offset = LLVMAttributeIndex_FirstArgIndex + lb_function_type_arg_param_index(ft, arg_index);
 			LLVMAttributeRef attribute = ft->args[i].attribute;
 			if (attribute != nullptr) {
 				LLVMAddCallSiteAttribute(ret, param_offset, attribute);
@@ -2515,7 +2518,7 @@ gb_internal lbValue lb_emit_call_internal(lbProcedure *p, lbValue value, lbValue
 			if ((by_reference || result_slot) && param_offset <= 64) {
 				uncaptured |= 1ull<<(param_offset-1);
 			}
-			param_offset += lb_arg_value_param_count(&ft->args[i]);
+			arg_index += lb_arg_value_param_count(&ft->args[i]);
 		}
 		if (!build_context.internal_by_reference && uncaptured != 0) {
 			map_set(&p->uncaptured_arg_masks, ret, uncaptured);
@@ -4949,7 +4952,9 @@ gb_internal lbValue lb_build_builtin_proc(lbProcedure *p, Ast *expr, TypeAndValu
 	case BuiltinProc_min: {
 		Type *t = type_of_expr(expr);
 		if (ce->args.count == 2) {
-			return lb_emit_min(p, t, lb_build_expr(p, ce->args[0]), lb_build_expr(p, ce->args[1]));
+			lbValue x = lb_build_expr(p, ce->args[0]);
+			lbValue y = lb_build_expr(p, ce->args[1]);
+			return lb_emit_min(p, t, x, y);
 		} else {
 			lbValue x = lb_build_expr(p, ce->args[0]);
 			for (isize i = 1; i < ce->args.count; i++) {
@@ -4962,7 +4967,9 @@ gb_internal lbValue lb_build_builtin_proc(lbProcedure *p, Ast *expr, TypeAndValu
 	case BuiltinProc_max: {
 		Type *t = type_of_expr(expr);
 		if (ce->args.count == 2) {
-			return lb_emit_max(p, t, lb_build_expr(p, ce->args[0]), lb_build_expr(p, ce->args[1]));
+			lbValue x = lb_build_expr(p, ce->args[0]);
+			lbValue y = lb_build_expr(p, ce->args[1]);
+			return lb_emit_max(p, t, x, y);
 		} else {
 			lbValue x = lb_build_expr(p, ce->args[0]);
 			for (isize i = 1; i < ce->args.count; i++) {
@@ -5033,11 +5040,12 @@ gb_internal lbValue lb_build_builtin_proc(lbProcedure *p, Ast *expr, TypeAndValu
 	}
 
 	case BuiltinProc_clamp:
-		return lb_emit_clamp(p, type_of_expr(expr),
-		                     lb_build_expr(p, ce->args[0]),
-		                     lb_build_expr(p, ce->args[1]),
-		                     lb_build_expr(p, ce->args[2]));
-
+		{
+			lbValue x = lb_build_expr(p, ce->args[0]);
+			lbValue min = lb_build_expr(p, ce->args[1]);
+			lbValue max = lb_build_expr(p, ce->args[2]);
+			return lb_emit_clamp(p, type_of_expr(expr), x, min, max);
+		}
 
 	case BuiltinProc_soa_zip:
 		return lb_soa_zip(p, ce, tv);
@@ -6337,7 +6345,7 @@ gb_internal lbValue lb_build_builtin_proc(lbProcedure *p, Ast *expr, TypeAndValu
 
 			lbValue value = {};
 			value.type = promoted;
-			bool is_win64 = build_context.metrics.os == TargetOs_windows && build_context.metrics.arch == TargetArch_amd64;
+			bool is_win64 = (build_context.metrics.os == TargetOs_windows || build_context.metrics.os == TargetOs_uefi) && build_context.metrics.arch == TargetArch_amd64;
 			if (lb_is_aapcs64_va_list()) {
 				value = lb_emit_aapcs64_va_arg(p, ptr, promoted);
 			} else if (build_context.metrics.arch == TargetArch_i386) {

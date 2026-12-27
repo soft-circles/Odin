@@ -123,6 +123,17 @@ gb_internal WORKER_TASK_PROC(lb_init_module_worker_proc) {
 				LLVMValueAsMetadata(LLVMConstInt(LLVMInt32TypeInContext(m->ctx), 1, true)));
 			break;
 
+		case TargetOs_uefi:
+			LLVMAddModuleFlag(m->mod,
+				LLVMModuleFlagBehaviorWarning,
+				"CodeView", 8,
+				LLVMValueAsMetadata(LLVMConstInt(LLVMInt32TypeInContext(m->ctx), 1, true)));
+			LLVMAddModuleFlag(m->mod,
+				LLVMModuleFlagBehaviorWarning,
+				"Dwarf Version", 13,
+				LLVMValueAsMetadata(LLVMConstInt(LLVMInt32TypeInContext(m->ctx), 5, true)));
+			break;
+
 		case TargetOs_darwin:
 		case TargetOs_linux:
 			// NOTE: other targets keep LLVM's default, DWARF 4
@@ -413,6 +424,32 @@ gb_internal void lb_split_instances_into_modules(lbGenerator *gen, Checker *c, P
 	}
 }
 
+gb_internal void lb_set_module_file_stems(lbGenerator *gen) {
+	auto modules = lb_modules_in_order(gen, heap_allocator());
+	defer (array_free(&modules));
+
+	StringSet taken = {};
+	string_set_init(&taken, modules.count);
+	defer (string_set_destroy(&taken));
+
+	for (lbModule *m : modules) {
+		String name = make_string_c(m->module_name);
+		String stem = name;
+		for (isize n = 2; /**/; n++) {
+			String key = copy_string(permanent_allocator(), stem);
+			string_to_lower(&key);
+			if (!string_set_update(&taken, key)) {
+				break;
+			}
+			gbString numbered = gb_string_make_length(heap_allocator(), name.text, name.len);
+			numbered = gb_string_append_fmt(numbered, "-%td", n);
+			stem = copy_string(permanent_allocator(), make_string(cast(u8 *)numbered, gb_string_length(numbered)));
+			gb_string_free(numbered);
+		}
+		m->file_stem = stem;
+	}
+}
+
 gb_internal bool lb_init_generator(lbGenerator *gen, Checker *c) {
 	if (global_error_collector.count != 0) {
 		return false;
@@ -591,6 +628,8 @@ gb_internal bool lb_init_generator(lbGenerator *gen, Checker *c) {
 		map_set(&gen->modules_through_ctx, ctx, m);
 	}
 
+	lb_set_module_file_stems(gen);
+
 	mpsc_init(&gen->entities_to_correct_linkage, heap_allocator());
 	mpsc_init(&gen->objc_selectors, heap_allocator());
 	mpsc_init(&gen->objc_classes, heap_allocator());
@@ -688,6 +727,23 @@ gb_internal void lb_make_global_private_const(LLVMValueRef global_data) {
 }
 gb_internal void lb_make_global_private_const(lbAddr const &addr) {
 	lb_make_global_private_const(addr.addr.value);
+}
+
+// NOTE(bill): A private constant for a store to copy from. It needs a name of its own:
+// ThinLTO tells globals apart by name, and every unnamed one in a module would share a single identity.
+gb_internal LLVMValueRef lb_add_private_constant(lbModule *m, LLVMValueRef value, unsigned alignment) {
+	u32 id = m->global_array_index.fetch_add(1);
+	gbString name = gb_string_make(temporary_allocator(), "ccpy$");
+	name = gb_string_appendc(name, m->module_name);
+	name = gb_string_append_fmt(name, "$%x", id);
+
+	LLVMValueRef global = LLVMAddGlobal(m->mod, LLVMTypeOf(value), name);
+	LLVMSetInitializer(global, value);
+	LLVMSetGlobalConstant(global, true);
+	LLVMSetLinkage(global, LLVMPrivateLinkage);
+	LLVMSetUnnamedAddress(global, LLVMGlobalUnnamedAddr);
+	LLVMSetAlignment(global, alignment);
+	return global;
 }
 
 
@@ -2174,12 +2230,7 @@ gb_internal void lb_store_const_leaves(lbProcedure *p, LLVMTargetDataRef td, LLV
 		// does for big constants. This prevents LLVM from splitting a single store of the whole array
 		// into per-element stores (which slows down compilation a lot).
 		unsigned global_alignment = cast(unsigned)LLVMABIAlignmentOfType(td, t);
-		LLVMValueRef global = LLVMAddGlobal(p->module->mod, t, "");
-		LLVMSetInitializer(global, c);
-		LLVMSetGlobalConstant(global, true);
-		LLVMSetLinkage(global, LLVMPrivateLinkage);
-		LLVMSetUnnamedAddress(global, LLVMGlobalUnnamedAddr);
-		LLVMSetAlignment(global, global_alignment);
+		LLVMValueRef global = lb_add_private_constant(p->module, c, global_alignment);
 		LLVMBuildMemCpy(p->builder, ptr, alignment, global, global_alignment, LLVMConstInt(i64_type, cast(u64)size, false));
 		return;
 	}
@@ -3950,9 +4001,12 @@ gb_internal void lb_add_attribute_to_proc_with_string(lbModule *m, LLVMValueRef 
 	LLVMAddAttributeAtIndex(proc_value, LLVMAttributeIndex_FunctionIndex, attr);
 }
 
-gb_internal void lb_add_tune_cpu_to_proc(lbModule *m, LLVMValueRef proc_value) {
+gb_internal void lb_add_target_attributes_to_proc(lbModule *m, LLVMValueRef proc_value) {
 	if (m->gen->tune_cpu.len != 0) {
 		lb_add_attribute_to_proc_with_string(m, proc_value, str_lit("tune-cpu"), m->gen->tune_cpu);
+	}
+	if (build_context.metrics.os == TargetOs_uefi) {
+		lb_add_attribute_to_proc_with_string(m, proc_value, str_lit("no-stack-arg-probe"), {});
 	}
 }
 
@@ -4547,6 +4601,7 @@ gb_internal lbValue lb_find_ident(lbProcedure *p, lbModule *m, Entity *e, Ast *e
 			g.value = LLVMAddGlobal(m->mod, lb_type(m, e->type), alloc_cstring(permanent_allocator(), name));
 			g.type = alloc_type_pointer(e->type);
 			LLVMSetLinkage(g.value, LLVMExternalLinkage);
+			lb_set_separate_modules_visibility(g.value, e);
 
 			lb_add_entity(m, e, g);
 			lb_add_member(m, name, g);
@@ -4833,6 +4888,7 @@ gb_internal lbValue lb_find_value_from_entity(lbModule *m, Entity *e) {
 			lb_add_member(m, name, g);
 
 			LLVMSetLinkage(g.value, LLVMExternalLinkage);
+			lb_set_separate_modules_visibility(g.value, e);
 
 			lb_set_entity_from_other_modules_linkage_correctly(other_module, e, name);
 
@@ -4942,8 +4998,7 @@ gb_internal lbValue lb_build_cond(lbProcedure *p, Ast *cond, lbBlock *true_block
 //    (TODO: this can be handled in lb_const_value)
 //
 // opt in with the -lifetime-markers compiler flag;
-// code that uses an address of a local past the local's scope should NOT use the flag;
-// (this is not hypothetical, core:crypto does it in a few places)
+// code that uses an address of a local past the local's scope should NOT use the flag
 gb_internal bool lb_lifetime_markers_enabled(void) {
 	if (!build_context.lifetime_markers) {
 		return false;
@@ -4952,11 +5007,13 @@ gb_internal bool lb_lifetime_markers_enabled(void) {
 		// the StackColoring pass only runs at opt levels >= Size
 		return false;
 	}
+#if LLVM_VERSION_MAJOR < 21
 	if (build_context.sanitizer_flags & SanitizerFlag_Address) {
 		// this is conservative, so that markers don't interfere with
 		// the manual unpoisoning currently done in lb_emit_defer_stmts
 		return false;
 	}
+#endif
 	return true;
 }
 
@@ -5119,12 +5176,14 @@ gb_internal lbAddr lb_add_local(lbProcedure *p, Type *type, Entity *e, bool zero
 		lb_add_entity(p->module, e, val);
 		lb_add_debug_local_variable(p, ptr, type, e->token);
 
+#if LLVM_VERSION_MAJOR < 21
 		// NOTE(lucas): In LLVM 20 and below we do not have the option to have asan cleanup poisoned stack
 		// locals ourselves. So we need to manually track and unpoison these locals on proc return.
 		// LLVM 21 adds the 'use-after-scope' asan option which does this for us.
 		if (p->sanitize_address) {
 			array_add(&p->asan_stack_locals, val);
 		}
+#endif
 	}
 
 	if (zero_init) {
@@ -5180,6 +5239,32 @@ gb_internal void lb_set_linkage_from_entity_flags(lbModule *m, LLVMValueRef valu
 	} else if (flags & EntityFlag_CustomLinkage_LinkOnce) {
 		LLVMSetLinkage(value, LLVMLinkOnceAnyLinkage);
 	}
+}
+
+gb_internal void lb_set_separate_modules_visibility(LLVMValueRef value, Entity *e) {
+	if (!USE_SEPARATE_MODULES) {
+		return;
+	}
+	u64 const custom_linkage = EntityFlag_CustomLinkage_Internal |
+	                           EntityFlag_CustomLinkage_Strong   |
+	                           EntityFlag_CustomLinkage_Weak     |
+	                           EntityFlag_CustomLinkage_LinkOnce;
+	if (e->flags & custom_linkage) {
+		return;
+	}
+	switch (e->kind) {
+	case Entity_Procedure:
+		if (e->Procedure.is_export || e->Procedure.is_foreign) {
+			return;
+		}
+		break;
+	case Entity_Variable:
+		if (e->Variable.is_export || e->Variable.is_foreign) {
+			return;
+		}
+		break;
+	}
+	LLVMSetVisibility(value, LLVMHiddenVisibility);
 }
 
 LLVMRelocMode get_reloc_mode() {

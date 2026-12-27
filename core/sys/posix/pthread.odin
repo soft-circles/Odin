@@ -311,15 +311,21 @@ foreign lib {
 	/*
 	Atomically set the calling thread's cancelability and return the previous value.
 
+	NOTE: not available on bionic (Android/termux) so linkage weak and guarded by nil check at usage sites.
+
 	[[ More; https://pubs.opengroup.org/onlinepubs/9699919799/functions/pthread_setcancelstate.html ]]
 	*/
+	@(linkage="weak")
 	pthread_setcancelstate :: proc(state: Cancel_State, oldstate: ^Cancel_State) -> Errno ---
 
 	/*
 	Atomically set the calling thread's cancel type and return the previous value.
 
+	NOTE: not available on bionic (Android/termux) so linkage weak and guarded by nil check at usage sites.
+
 	[[ More; https://pubs.opengroup.org/onlinepubs/9699919799/functions/pthread_setcancelstate.html ]]
 	*/
+	@(linkage="weak")
 	pthread_setcanceltype :: proc(type: Cancel_Type, oldtype: ^Cancel_Type) -> Errno ---
 
 
@@ -626,7 +632,11 @@ when ODIN_OS == .Darwin {
 		}
 
 		pthread_mutex_t :: struct {
-			__size: [32]c.char, // NOTE: may be smaller depending on libc or arch, but never larger.
+			// Preserve the intended upper bound on storage: glibc arm64 requires
+			// 48 bytes, provided here by 40 bytes plus the c.long field below.
+			// musl arm64 requires 40 bytes; extra storage does not preserve the
+			// exact C layout when this type is embedded in structs or used in arrays.
+			__size: [40 when ODIN_ARCH == .arm64 else 32]c.char, // NOTE: may be smaller depending on libc or arch, but never larger.
 			__align: c.long,
 		}
 	}

@@ -3,6 +3,7 @@ gb_internal Type *determine_type_from_polymorphic(CheckerContext *ctx, Type *pol
 gb_internal bool subst_check_specialization(CheckerContext *ctx, Type *specialization, Type *type, bool modify_type);
 gb_internal Type *check_get_params(CheckerContext *ctx, Scope *scope, Ast *_params, bool *is_variadic_, isize *variadic_index_, bool *success_, isize *specialization_count_, Array<Operand> const *operands);
 gb_internal void populate_using_entity_scope(CheckerContext *ctx, Ast *node, AstField *field, Type *t, isize level);
+gb_internal bool ast_references_poly_params(Scope *scope, Ast *node);
 
 gb_internal void populate_using_array_index(CheckerContext *ctx, Ast *node, AstField *field, Type *t, String name, i32 idx) {
 	t = base_type(t);
@@ -35,11 +36,73 @@ gb_internal void populate_using_array_index(CheckerContext *ctx, Ast *node, AstF
 	}
 }
 
+struct PendingUsing {
+	PendingUsing *next;
+	Scope *       scope;
+	Ast *         node;
+	AstField *    field;
+	Type *        type;
+	isize         level;
+};
+
+gb_global BlockingMutex pending_using_mutex;
+
+gb_internal bool defer_using_of_incomplete_struct(CheckerContext *ctx, Ast *node, AstField *field, Type *original_type, Type *t, isize level) {
+	if (t->Struct.checking_thread.load() == 0) {
+		return false;
+	}
+	mutex_lock(&pending_using_mutex);
+	defer (mutex_unlock(&pending_using_mutex));
+	if (t->Struct.pending_using_closed) {
+		return false;
+	}
+	PendingUsing *p = permanent_alloc_item<PendingUsing>();
+	*p = {t->Struct.pending_using, ctx->scope, node, field, original_type, level};
+	t->Struct.pending_using = p;
+	ctx->scope->pending_using_owner.store(t->Struct.checking_thread.load());
+	ctx->scope->pending_using.fetch_add(1);
+	return true;
+}
+
+gb_internal void wait_for_pending_usings(Scope *scope) {
+	for (Footex n = scope->pending_using.load(); n != 0; n = scope->pending_using.load()) {
+		if (!thread_wait_for_owner(&scope->pending_using, n, scope->pending_using_owner.load())) {
+			return;
+		}
+	}
+}
+
+gb_internal void populate_pending_usings(CheckerContext *ctx, Type *t) {
+	mutex_lock(&pending_using_mutex);
+	PendingUsing *list = t->Struct.pending_using;
+	t->Struct.pending_using = nullptr;
+	t->Struct.pending_using_closed = true;
+	mutex_unlock(&pending_using_mutex);
+
+	PendingUsing *ordered = nullptr;
+	while (list != nullptr) {
+		PendingUsing *next = list->next;
+		list->next = ordered;
+		ordered = list;
+		list = next;
+	}
+	for (PendingUsing *p = ordered; p != nullptr; p = p->next) {
+		CheckerContext c = *ctx;
+		c.scope = p->scope;
+		populate_using_entity_scope(&c, p->node, p->field, p->type, p->level);
+		p->scope->pending_using.fetch_sub(1);
+		futex_broadcast(&p->scope->pending_using);
+	}
+}
+
 gb_internal void populate_using_entity_scope_field(CheckerContext *ctx, Ast *node, AstField *parent_field, Type *original_type, isize level, Entity* field_entity) {
 	GB_ASSERT(field_entity->kind == Entity_Variable);
 	String name = field_entity->token.string;
 	InternedString interned = entity_interned_name(field_entity);
 	Entity *e = scope_lookup_current(ctx->scope, interned);
+	if (e == field_entity) {
+		return;
+	}
 	if (e != nullptr && name != "_") {
 		gbString ot = type_to_string(original_type);
 		// TODO(bill): Better type error
@@ -71,6 +134,9 @@ gb_internal void populate_using_entity_scope(CheckerContext *ctx, Ast *node, Ast
 	}
 
 	if (t->kind == Type_Struct) {
+		if (defer_using_of_incomplete_struct(ctx, node, field, original_type, t, level)) {
+			return;
+		}
 		for (Entity *f : t->Struct.fields) {
 			populate_using_entity_scope_field(ctx, node, field, original_type, level, f);
 		}
@@ -509,7 +575,9 @@ gb_internal Type *check_record_polymorphic_params(CheckerContext *ctx, Ast *poly
 			}
 
 			ParameterValue param_value = {};
-			if (default_value != nullptr)  {
+			if (is_type_param && default_value != nullptr) {
+				error(type_expr, "A type parameter may not have a default value");
+			} else if (default_value != nullptr)  {
 				Type *out_type = nullptr;
 				param_value = handle_parameter_value(ctx, type, &out_type, default_value, false);
 				if (type == nullptr && out_type != nullptr) {
@@ -901,6 +969,7 @@ gb_internal void check_struct_type(CheckerContext *ctx, Type *struct_type, Ast *
 	}
 
 	struct_type->Struct.has_errors.store(error_thread_count() != errors_before);
+	populate_pending_usings(ctx, struct_type);
 	wait_signal_set(&struct_type->Struct.fields_wait_signal);
 }
 gb_internal void check_union_type(CheckerContext *ctx, Type *union_type, Ast *node, Array<Operand> *poly_operands, Type *named_type, Type *original_type_for_poly, GenTypesData *poly_gen_types_to_unlock) {
@@ -3170,6 +3239,24 @@ gb_internal bool is_expr_from_a_parameter(CheckerContext *ctx, Ast *expr) {
 	return false;
 }
 
+gb_internal bool is_expr_from_a_local_variable(Ast *expr) {
+	expr = unparen_expr(expr);
+	while (expr != nullptr && expr->kind == Ast_SelectorExpr) {
+		expr = unparen_expr(expr->SelectorExpr.expr);
+	}
+	if (expr == nullptr || expr->kind != Ast_Ident) {
+		return false;
+	}
+	Entity *e = expr->Ident.entity;
+	if (e == nullptr || e->kind != Entity_Variable) {
+		return false;
+	}
+	if (e->scope == nullptr || (e->scope->flags&ScopeFlag_File) || (e->flags&EntityFlag_Static)) {
+		return false;
+	}
+	return true;
+}
+
 gb_internal bool is_caller_expression(Ast *expr) {
 	if (expr->kind == Ast_BasicDirective && expr->BasicDirective.name.string == "caller_expression") {
 		return true;
@@ -3188,6 +3275,13 @@ gb_internal bool is_caller_expression(Ast *expr) {
 	ast_node(bd, BasicDirective, ce->proc);
 	String name = bd->name.string;
 	return name == "caller_expression";
+}
+
+gb_internal bool is_address_of_compound_literal(Ast *expr) {
+	return expr != nullptr &&
+	       expr->kind == Ast_UnaryExpr &&
+	       expr->UnaryExpr.op.kind == Token_And &&
+	       unparen_expr(expr->UnaryExpr.expr)->kind == Ast_CompoundLit;
 }
 
 gb_internal ParameterValue handle_parameter_value(CheckerContext *ctx, Type *in_type, Type **out_type_, Ast *expr, bool allow_caller_location, bool allow_polymorphic_type) {
@@ -3262,6 +3356,8 @@ gb_internal ParameterValue handle_parameter_value(CheckerContext *ctx, Type *in_
 						} else {
 							if (is_expr_from_a_parameter(ctx, expr)) {
 								error(expr, "Default parameter cannot be another parameter");
+							} else if (is_expr_from_a_local_variable(expr)) {
+								error(expr, "Default parameter cannot be a local variable");
 							} else {
 								param_value.kind = ParameterValue_Value;
 								param_value.ast_value = expr;
@@ -3269,7 +3365,7 @@ gb_internal ParameterValue handle_parameter_value(CheckerContext *ctx, Type *in_
 							}
 						}
 					}
-				} else if (allow_caller_location && o.mode == Addressing_Context) {
+				} else if ((allow_caller_location && o.mode == Addressing_Context) || is_address_of_compound_literal(expr)) {
 					param_value.kind = ParameterValue_Value;
 					param_value.ast_value = expr;
 				} else if (o.value.kind != ExactValue_Invalid) {
@@ -3459,11 +3555,21 @@ gb_internal Type *check_get_params(CheckerContext *ctx, Scope *scope, Ast *_para
 				if (type_expr != nullptr && type_expr->kind == Ast_TypeidType) {
 					error(type_expr, "A type parameter may not have a default value");
 				} else if (is_type_polymorphic(type)) {
-					// NOTE(bill): The parameter type is still polymorphic (`$T`, `[N]$T`, ...),
+					// NOTE(Jeroen): The parameter type is still polymorphic (`$T`, `[N]$T`, ...),
 					// so the default value cannot be checked against it yet.
-					// Evaluate it as a constant now without the assignment check.
-					// It is validated against the concrete parameter type when the procedure is instantiated (which re-runs this with a non-polymorphic `type`).
-					param_value = handle_parameter_value(ctx, nullptr, nullptr, default_value, true);
+					// A default that names a polymorphic parameter (e.g. `T{}`),
+					// or an untyped compound literal, is not evaluated here at all.
+					// Any other default is evaluated as a constant now,
+					// without the assignment check.
+					// Either way it is validated against the concrete parameter type
+					// when the procedure is instantiated
+					// (which re-runs this with a non-polymorphic `type`).
+					bool untyped_compound_literal = default_value->kind == Ast_CompoundLit && default_value->CompoundLit.type == nullptr;
+					if (operands == nullptr && (untyped_compound_literal || ast_references_poly_params(scope, default_value))) {
+						param_value.kind = ParameterValue_Deferred;
+					} else {
+						param_value = handle_parameter_value(ctx, nullptr, nullptr, default_value, true);
+					}
 				} else {
 					param_value = handle_parameter_value(ctx, type, nullptr, default_value, true);
 				}
@@ -3496,6 +3602,7 @@ gb_internal Type *check_get_params(CheckerContext *ctx, Scope *scope, Ast *_para
 			case ParameterValue_Invalid:
 			case ParameterValue_Constant:
 			case ParameterValue_Nil:
+			case ParameterValue_Deferred:
 				break;
 			case ParameterValue_Location:
 			case ParameterValue_Expression:
@@ -4062,6 +4169,10 @@ gb_internal Type *check_get_results(CheckerContext *ctx, Scope *scope, Ast *_res
 				param_value = handle_parameter_value(ctx, type, nullptr, default_value, false);
 			}
 		}
+		if (is_address_of_compound_literal(default_value)) {
+			error(default_value, "The default value of a result cannot be the address of a compound literal, as it would point into the procedure's own stack frame");
+			param_value = {};
+		}
 
 		if (type == nullptr) {
 			error(results[i], "Invalid parameter type");
@@ -4221,6 +4332,13 @@ gb_internal bool check_procedure_type(CheckerContext *ctx, Type *type, Ast *proc
 	isize variadic_index = -1;
 	bool success = true;
 	isize specialization_count = 0;
+
+	// NOTE(bill): the variables of the enclosing procedure are visible to the signature but not the body
+	u32 prev_signature_flag = c->scope->flags.fetch_or(ScopeFlag_ProcSignature) & ScopeFlag_ProcSignature;
+	defer (if (!prev_signature_flag) {
+		c->scope->flags.fetch_and(~cast(u32)ScopeFlag_ProcSignature);
+	});
+
 	Type *params  = check_get_params(c, c->scope, pt->params, &variadic, &variadic_index, &success, &specialization_count, operands);
 
 	bool no_poly_return = c->disallow_polymorphic_return_types;
@@ -4288,6 +4406,20 @@ gb_internal bool check_procedure_type(CheckerContext *ctx, Type *type, Ast *proc
 	type->Proc.diverging            = pt->diverging;
 	type->Proc.optional_ok          = optional_ok;
 
+	if (cc == ProcCC_COM) {
+		// NOTE(bill): A "com" procedure is a method of an interface called with the interface pointer (`this`) first.
+		// On Windows, a struct, union, or array result comes back through a hidden pointer passed after it.
+		Entity *first = param_count > 0 ? params->Tuple.variables[0] : nullptr;
+		if (first == nullptr || first->kind != Entity_Variable) {
+			error(proc_type_node, "A \"com\" procedure takes the interface pointer as its first parameter");
+		} else if (!is_type_polymorphic(first->type) &&
+		           !is_type_pointer(first->type) && !is_type_multi_pointer(first->type) && !is_type_rawptr(first->type)) {
+			gbString s = type_to_string(first->type);
+			error(first->token, "The first parameter of a \"com\" procedure must be the interface pointer, got '%s'", s);
+			gb_string_free(s);
+		}
+	}
+
 	bool is_polymorphic = false;
 	for (isize i = 0; i < param_count; i++) {
 		Entity *e = params->Tuple.variables[i];
@@ -4312,6 +4444,7 @@ gb_internal bool check_procedure_type(CheckerContext *ctx, Type *type, Ast *proc
 			case ProcCC_Odin:
 			case ProcCC_Contextless:
 			case ProcCC_VectorCall:
+			case ProcCC_COM:
 				error(e->token, "Calling convention does not support #c_vararg");
 				break;
 			}
@@ -5169,8 +5302,6 @@ gb_internal bool check_type_internal(CheckerContext *ctx, Ast *e, Type **type, T
 	case_ast_node(i, Ident, e);
 		Operand o = {};
 		Entity *entity = check_ident(ctx, &o, e, named_type, nullptr, false);
-		gb_unused(entity);
-
 		gbString err_str = nullptr;
 		defer (gb_string_free(err_str));
 
@@ -5195,10 +5326,27 @@ gb_internal bool check_type_internal(CheckerContext *ctx, Ast *e, Type **type, T
 			error(e, "'%s' used as a type", err_str);
 			break;
 
-		default:
+		default: {
+			ERROR_BLOCK();
 			err_str = expr_to_string(e);
 			error(e, "'%s' used as a type when not a type", err_str);
+
+			// NOTE(bill): a variable which hides a type of the same name is the usual cause, e.g. 'proc(x: x)' nested in a procedure which has its own 'x'
+			if (entity != nullptr && entity->kind == Entity_Variable &&
+			    entity->scope != nullptr && entity->scope->parent != nullptr) {
+				Entity *shadowed = scope_lookup(entity->scope->parent, e->Ident.interned, e->Ident.hash);
+				if (shadowed != nullptr && shadowed->kind == Entity_TypeName) {
+					char const *what = (entity->flags & EntityFlag_Param) ? "parameter" : "variable";
+					error_line("\tNote: '%s' is the %s declared at %s\n", err_str, what, token_pos_to_string(entity->token.pos));
+					if (shadowed->token.pos.line != 0) {
+						error_line("\t      It shadows the type '%s' declared at %s\n", err_str, token_pos_to_string(shadowed->token.pos));
+					} else {
+						error_line("\t      It shadows the type '%s'\n", err_str);
+					}
+				}
+			}
 			break;
+		}
 		}
 	case_end;
 

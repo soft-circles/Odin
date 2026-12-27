@@ -78,21 +78,12 @@ _handle :: proc "contextless" (f: ^File) -> win32.HANDLE {
 	return win32.HANDLE(_fd(f))
 }
 
-_open_internal :: proc(name: string, wide: []u16, flags: File_Flags, perm: Permissions) -> (handle: uintptr, err: Error) {
-	if len(name) == 0 {
-		err = .Not_Exist
-		return
-	}
-	temp_allocator := TEMP_ALLOCATOR_GUARD({})
-
-	path := cstring16(raw_data(_fix_long_path_wide(name, wide, temp_allocator) or_return))
-	access: u32
+_win_access_from_flags :: proc "contextless" (flags: File_Flags) -> (access: u32) {
 	switch flags & {.Read, .Write} {
 	case {.Read}:         access = win32.FILE_GENERIC_READ
 	case {.Write}:        access = win32.FILE_GENERIC_WRITE
 	case {.Read, .Write}: access = win32.FILE_GENERIC_READ | win32.FILE_GENERIC_WRITE
 	}
-
 	if .Create in flags {
 		access |= win32.FILE_GENERIC_WRITE
 	}
@@ -100,7 +91,20 @@ _open_internal :: proc(name: string, wide: []u16, flags: File_Flags, perm: Permi
 		access &~= win32.FILE_GENERIC_WRITE
 		access |= win32.FILE_APPEND_DATA
 	}
-	share_mode := u32(win32.FILE_SHARE_READ | win32.FILE_SHARE_WRITE)
+	return
+}
+
+_open_internal :: proc(name: string, wide: []u16, flags: File_Flags, perm: Permissions) -> (handle: uintptr, err: Error) {
+	if len(name) == 0 {
+		err = .Invalid_Path
+		return
+	}
+	temp_allocator := TEMP_ALLOCATOR_GUARD({})
+
+	path := cstring16(raw_data(_fix_long_path_wide(name, wide, temp_allocator) or_return))
+	access := _win_access_from_flags(flags)
+	// Sharing delete access lets the file be renamed or removed while it is open, as it can be on POSIX.
+	share_mode := u32(win32.FILE_SHARE_READ | win32.FILE_SHARE_WRITE | win32.FILE_SHARE_DELETE)
 	sa := win32.SECURITY_ATTRIBUTES {
 		nLength = size_of(win32.SECURITY_ATTRIBUTES),
 		bInheritHandle = .Inheritable in flags,
@@ -116,6 +120,10 @@ _open_internal :: proc(name: string, wide: []u16, flags: File_Flags, perm: Permi
 		create_mode = win32.OPEN_ALWAYS
 	case flags & {.Trunc} == {.Trunc}:
 		create_mode = win32.TRUNCATE_EXISTING
+		if .Write in flags && .Append not_in flags {
+			// TRUNCATE_EXISTING requires the GENERIC_WRITE bit.
+			access |= win32.GENERIC_WRITE
+		}
 	}
 
 	attrs: u32 = win32.FILE_ATTRIBUTE_NORMAL|win32.FILE_FLAG_BACKUP_SEMANTICS
@@ -150,7 +158,12 @@ _open_internal :: proc(name: string, wide: []u16, flags: File_Flags, perm: Permi
 
 	h := win32.CreateFileW(path, access, share_mode, &sa, create_mode, attrs, nil)
 	if h == win32.INVALID_HANDLE {
-		return 0, _get_platform_error()
+		err = _get_platform_error()
+		// NOTE(zen3ger): if existing path is directory behave like POSIX & WASI
+		if err == .Exist && is_dir(name) {
+			return 0, .Is_Dir
+		}
+		return 0, err
 	}
 	return uintptr(h), nil
 }
@@ -752,7 +765,7 @@ _read_link :: proc(name: string, allocator: runtime.Allocator) -> (s: string, er
 	substitute_name :: proc(buf: []byte, size, path_buffer: int, offset, length: u16) -> (p: []u16, err: Error) {
 		start := path_buffer + int(offset)
 		end   := start + int(length)
-		if path_buffer > size || offset % 2 != 0 || length % 2 != 0 || end > size || end + 2 > len(buf) {
+		if length == 0 || path_buffer > size || offset % 2 != 0 || length % 2 != 0 || end > size || end + 2 > len(buf) {
 			return nil, .Invalid_File
 		}
 		pb := ([^]u16)(&buf[start])
@@ -796,8 +809,8 @@ _read_link :: proc(name: string, allocator: runtime.Allocator) -> (s: string, er
 		p := substitute_name(rdb_buf[:], size, path_buffer, rb.SubstituteNameOffset, rb.SubstituteNameLength) or_return
 		return _normalize_link_path(p, allocator)
 	}
-	// Path wasn't a symlink/junction but another reparse point kind
-	return "", nil
+	// NOTE(Jeroen): Another reparse point kind isn't a link, so fail as a plain file does.
+	return "", Platform_Error(win32.System_Error.NOT_A_REPARSE_POINT)
 }
 
 
