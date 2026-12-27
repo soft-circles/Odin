@@ -2431,6 +2431,33 @@ gb_internal bool lb_global_variable_has_constant_init(Entity *e, DeclInfo *decl)
 	return is_type_untyped_nil(tav.type);
 }
 
+// A constant's type can differ from its variable's (e.g. a union's), and a global's type is fixed when it is added.
+// The foreign declarations that made `declared` hold it in the module's tables, so those move to the new global too.
+gb_internal LLVMValueRef lb_replace_declared_global(lbModule *m, LLVMValueRef declared, LLVMTypeRef type, char const *name) {
+	LLVMSetValueName2(declared, "", 0);
+	LLVMValueRef global = LLVMAddGlobal(m->mod, type, name);
+	LLVMReplaceAllUsesWith(declared, global);
+	rw_mutex_lock(&m->values_mutex);
+	for (auto &entry : m->values) {
+		if (entry.value.value == declared) {
+			entry.value.value = global;
+		}
+	}
+	for (auto &entry : m->members) {
+		if (entry.value.value == declared) {
+			entry.value.value = global;
+		}
+	}
+	rw_mutex_unlock(&m->values_mutex);
+	for (lbGlobalVariable *var : m->global_variables) {
+		if (var->var.value == declared) {
+			var->var.value = global;
+		}
+	}
+	LLVMDeleteGlobal(declared);
+	return global;
+}
+
 gb_internal void lb_create_global_variable(lbModule *m, lbGlobalVariable *var) {
 	DeclInfo *decl = var->decl;
 	Entity *e = decl->entity;
@@ -2458,6 +2485,7 @@ gb_internal void lb_create_global_variable(lbModule *m, lbGlobalVariable *var) {
 		}
 		if (LLVMGetInitializer(existing) == nullptr) {
 			LLVMSetExternallyInitialized(existing, false);
+			LLVMSetDLLStorageClass(existing, LLVMDefaultStorageClass);
 			g.value = existing;
 		}
 	}
@@ -2478,9 +2506,12 @@ gb_internal void lb_create_global_variable(lbModule *m, lbGlobalVariable *var) {
 					ExactValue v = tav.value;
 					lbValue init = lb_const_value(m, e->type, v, cc);
 
-					LLVMDeleteGlobal(g.value);
-					g.value = nullptr;
-					g.value = LLVMAddGlobal(m->mod, LLVMTypeOf(init.value), alloc_cstring(permanent_allocator(), name));
+					if (g.value != existing) {
+						LLVMDeleteGlobal(g.value);
+						g.value = LLVMAddGlobal(m->mod, LLVMTypeOf(init.value), c_name);
+					} else if (LLVMTypeOf(init.value) != value_type) {
+						g.value = lb_replace_declared_global(m, existing, LLVMTypeOf(init.value), c_name);
+					}
 
 					LLVMSetInitializer(g.value, init.value);
 					var->is_initialized = true;

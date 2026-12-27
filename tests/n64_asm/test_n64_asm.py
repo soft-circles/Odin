@@ -1119,9 +1119,11 @@ class Traps(unittest.TestCase):
         ir = build_ir("link_names")[1]  # -use-single-module
         for word, value in (("shared_word", 7), ("importer_word", 9)):
             self.assertRegex(ir, rf"(?m)^@{word} = [^\n]*global i32 {value}")
+        # The initializer of a union has its own LLVM type, so its global cannot be the one exporter/ declared.
+        self.assertRegex(ir, r"(?m)^@importer_choice = [^\n]*global <\{ i32, ")
         for proc in ("shared_proc", "importer_proc"):
             self.assertRegex(ir, rf"(?m)^define [^\n]*@{proc}\(")
-        self.assertNotRegex(ir, r"@(shared|importer)_(word|proc)\.\d")
+        self.assertNotRegex(ir, r"@(shared|importer)_(word|proc|choice)\.\d")
 
     def test_call_to_a_symbol_clobbers_memory(self):
         # As for jalr, the proc a jal reaches may read or write any memory, whatever the template declares.
